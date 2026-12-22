@@ -58,6 +58,7 @@ jobs:
           python3 tools/xiso_xex.py "$iso" r4/dist/game/default.xex
           rm -f "$iso"
       - name: Translate, find missed functions, translate again
+        env: {LOOK_ONLY: 'yes'}
         run: |
           set +e -uo pipefail
           cd r4
@@ -74,7 +75,8 @@ jobs:
           python3 scripts/r4_scan_functions.py --xex dist/game/default.xex --generated "$gen" --helper "$RUNNER_TEMP/xexdecode" --out "$RUNNER_TEMP/scan.txt" | grep -vE '^ *0x' | tail -25
           more() { python3 ../tools/scan_more.py . dist/game/default.xex "$gen" "$RUNNER_TEMP/xexdecode" "$RUNNER_TEMP/more.txt" --expect 0x826437D8 --expect 0x826AEF88 "$@" | grep -vE '^(xex|pe):'; }
           add() { cat "$RUNNER_TEMP"/scan.txt "$RUNNER_TEMP"/more.txt | grep -E '^0x' | awk '{a=toupper(substr($1,3)); if (!(a in s)) {s[a]=1; print "0x" a " = { name = \"sub_" a "\" }"}}' | while read -r l; do grep -qF "${l%% *}" config/fnc_manifest.toml || echo "$l"; done >> config/fnc_manifest.toml; grep -c '^0x' config/fnc_manifest.toml; }
-          more; add
+          more --look 82337EC0-82338050 --look 82611BC0-82611DC0 --look 82B29080-82B29100; add
+          [ -z "$LOOK_ONLY" ] || exit 0
           run 2; second=$?
           [ $second -eq 0 ] || { tail -25 "$RUNNER_TEMP/codegen-2.log" | cut -c1-240; exit 1; }
           grep -E 'functions\] 0x' "$RUNNER_TEMP/codegen-2.log" | cut -c1-200 | head -10

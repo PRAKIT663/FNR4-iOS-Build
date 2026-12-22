@@ -15,6 +15,7 @@ from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument("r4"); ap.add_argument("xex"); ap.add_argument("gen"); ap.add_argument("helper"); ap.add_argument("out")
 ap.add_argument("--expect", action="append", default=[], help="address that has to be found or registered")
+ap.add_argument("--look", action="append", default=[], help="START-END: show the kinds of instruction there")
 ap.add_argument("--closed", action="store_true", help="fail when something is still missing")
 a = ap.parse_args()
 sys.path.insert(0, str(Path(a.r4) / "scripts"))
@@ -123,6 +124,53 @@ kinds = collections.Counter()
 for v, src in found.items():
     kinds[src + (", label in a neighbour" if v in labels else "") + ("" if terminated(v) else ", no end before it")] += 1
 print(f"new: {len(found)}", dict(kinds)); print("left out:", dict(why))
+names = {14: "addi", 15: "lis", 10: "cmplwi", 11: "cmpwi", 24: "ori", 32: "lwz", 36: "stw", 34: "lbz", 37: "stwu", 40: "lhz", 58: "ld", 62: "std", 48: "lfs", 50: "lfd", 31: "alu", 21: "rlwinm"}
+def kind(w):
+    if w == 0x4E800020: return "blr"
+    if w == 0x4E800420: return "bctr"
+    if w == 0: return "zero"
+    if w == 0x60000000: return "nop"
+    if w >> 26 == 18: return "bl" if w & 1 else "b"
+    if w >> 26 == 16: return "bc"
+    if w >> 26 == 19: return "bclr/bcctr/cr"
+    return "addis" if w >> 26 == 15 and (w >> 16) & 31 else names.get(w >> 26, f"op{w >> 26}")
+def show(x0, x1, mark=()):
+    out = []
+    for x in range(x0, x1, 4):
+        w = at(x); t = kind(w) if w is not None else "?"
+        if t in ("b", "bl"): t += f"->{(x + ((w & 0x3FFFFFC) ^ 0x2000000) - 0x2000000) & 0xFFFFFFFF:08X}"
+        if t == "bc": t += f"->{(x + ((w & 0xFFFC) ^ 0x8000) - 0x8000) & 0xFFFFFFFF:08X}"
+        flag = ("*" if x in funcs else "+" if x in found else "") + ("p" if x in ranges else "") + ("L" if x in labels else "")
+        out.append((f"[{x:08X}{flag}]" if flag or x in mark else "") + t)
+    print("   ", " ".join(out))
+print("before the new ones:", dict(collections.Counter(kind(at(v - 4)) for v in found)))
+print("all:", " ".join(f"{v:08X}{found[v][0]}{'' if terminated(v) else '~'}" for v in sorted(found)))
+where = collections.defaultdict(list)
+for va, w, s in words:
+    if s["name"] == ".pdata": continue
+    if s["exec"]:
+        for i, x in enumerate(w):
+            if x >> 26 == 15 and not (x >> 16) & 31:
+                for j in range(i + 1, min(i + 12, len(w))):
+                    y = w[j]
+                    if y >> 26 in (14, 24) and (y >> 16) & 31 == (x >> 21) & 31:
+                        l = y & 0xFFFF
+                        if y >> 26 == 14 and l & 0x8000: l -= 0x10000
+                        where[(((x & 0xFFFF) << 16) + l) & 0xFFFFFFFF].append(f"code {va + 4 * i:08X}+{j - i}")
+    else:
+        for i, x in enumerate(w):
+            if iscode(x): where[x].append(f"{s['name']} {va + 4 * i:08X}")
+for e in a.expect:
+    x = int(e, 16); print(f"  {e} used at:", where.get(x)); show(x - 32, x + 32, (x,))
+some = [v for v in sorted(found) if not terminated(v)]
+for v in some[:: max(1, len(some) // 8)]:
+    print(f"  {v:08X} used at:", where[v][:3]); show(v - 24, v + 24, (v,))
+for t, vs in (("code", [v for v in found if found[v] == "code"]),):
+    for v in vs: print(f"  {t} {v:08X}", where[v][:3]); show(v - 24, v + 24, (v,))
+lone = sorted({v for w, i, v in slots if v not in found}); print("lone:", " ".join(f"{v:08X}" for v in lone))
+for v in lone[:6]: print(f"  {v:08X} used at:", where[v][:3]); show(v - 24, v + 24, (v,))
+for r in a.look:
+    x0, x1 = (int(q, 16) for q in r.split("-")); print("  look", r); show(x0, x1)
 bad = 0
 for e in a.expect:
     x = int(e, 16)
