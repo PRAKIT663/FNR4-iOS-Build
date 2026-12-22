@@ -21,7 +21,12 @@ a = ap.parse_args()
 sys.path.insert(0, str(Path(a.r4) / "scripts"))
 import r4_scan_functions as r4
 
-base, secs = r4.parse_pe(r4.decode_xex(a.xex, a.helper))
+img = r4.decode_xex(a.xex, a.helper)
+base, secs = r4.parse_pe(img)
+for s in secs:  # the image inside an XEX is laid out by virtual address; parse_pe reads it by file offset
+    b = img[s["va"] - base: s["va"] - base + s["size"]]
+    s["moved"] = b != s["data"]; s["data"] = b + bytes(s["size"] - len(b))
+print("sections that parse_pe read from the wrong place:", [s["name"] for s in secs if s["moved"]])
 code = [s for s in secs if s["exec"]]
 lo, hi = min(s["va"] for s in code), max(s["va"] + s["size"] for s in code)
 funcs, labels = r4.load_known(a.gen)
@@ -55,7 +60,11 @@ def owner(x):
 
 def terminated(x):
     p = at(x - 4)
-    return p is not None and (p in (0x4E800020, 0x4E800420, 0, 0x60000000) or (p & 0xFC000003) == 0x48000000)
+    return p is not None and (p in (0x4E800020, 0x4E800420, 0, 0x60000000) or base <= p < base + len(img) or (p & 0xFC000003) == 0x48000000)
+
+
+good = sum(terminated(b) for b in begins[1:]) / (len(begins) - 1)
+print(f"pdata functions that start right after an end: {good:.1%}")
 
 
 def iscode(v):
@@ -91,10 +100,10 @@ while changed:
     for w, i, v in slots:
         if v in found: continue
         near = [w[j] for j in (i - 1, i + 1) if 0 <= j < len(w)]
-        if any(iscode(n) and known(n) for n in near) or (terminated(v) and v not in labels):
+        if terminated(v) and (any(iscode(n) and known(n) for n in near) or v not in labels):
             found[v] = "table"; changed = True
 for w, i, v in slots:
-    if v not in found: why["data: no function next to it"] += 1
+    if v not in found: why["data: no end before it, or a lone label"] += 1
 
 # 2. Addresses built in code (lis + addi/ori): callbacks and thread entries. Not from inside the same function.
 starts = sorted(funcs)
