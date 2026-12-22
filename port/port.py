@@ -69,15 +69,24 @@ edit("tools/ios/patch_ios_invalid_call_log.py",
             ctx.last_indirect_target);
 ''', '''                 uint32_t(ctx.lr), ctx.r1.u32, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.ctr.u32, chain);
   }
-  static std::atomic<uint32_t> skipped{0};
-  REXLOG_ERROR("[R4-MISSING] 0x{:08X}", uint32_t(ctx.last_indirect_target));
-  if (skipped.fetch_add(1) < 300) {
+  if (first) REXLOG_ERROR("[R4-MISSING] 0x{:08X}", target);
+  if (total.fetch_add(1) < 20000) {
     ctx.r3.u64 = 0;
     return;
   }
   REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
             ctx.last_indirect_target);
 '''),
+     ("  if (base) {\n    auto read32", '''  static std::atomic<uint32_t> total{0}, seen[256]{};
+  const uint32_t target = uint32_t(ctx.last_indirect_target);
+  bool first = false;
+  for (auto& slot : seen) {
+    uint32_t was = 0;
+    if (slot.compare_exchange_strong(was, target)) { first = true; break; }
+    if (was == target) break;
+  }
+  if (base && first) {
+    auto read32'''),
      ("#include <cstring>  // LOCAL PATCH", "#include <atomic>\n#include <cstring>  // LOCAL PATCH"))
 
 # 6. Title ID and names in the app. The 82-byte Champion pipeline cache seed is left out.
