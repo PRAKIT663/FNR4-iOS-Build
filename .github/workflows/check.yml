@@ -1,0 +1,79 @@
+# Fight Night Round 4 (Xbox 360): checks the owner's disc image and tries the code translation.
+# Uploads nothing: no game file, no generated code. The log holds names, sizes, hashes and counts.
+# Secret: GAME_URL, the .iso itself (Google Drive shared by link, or a direct link).
+# Manifest and function scan: xav12k/FightNightRound4-Android-Port (Apache-2.0), pinned. Translator: ReXGlue SDK v0.10.0.
+name: Check disc and translate
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check.yml', 'tools/xiso_xex.py']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          repository: xav12k/FightNightRound4-Android-Port
+          ref: c357221fc747c3241289d8eb43627bac64fa392b
+          path: r4
+          persist-credentials: false
+      - name: Is GAME_URL set?
+        env: {GAME_URL: '${{ secrets.GAME_URL }}'}
+        run: |
+          if [ -z "$GAME_URL" ]; then echo "::error::The secret GAME_URL is not set yet."; exit 1; fi
+      - name: Get the ReXGlue translator
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sdk" && cd "$RUNNER_TEMP/sdk"
+          gh release view v0.10.0 --repo rexglue/rexglue-sdk --json assets --jq '.assets[].name'
+          name="$(gh release view v0.10.0 --repo rexglue/rexglue-sdk --json assets --jq '.assets[].name' | grep -iE 'linux.*(amd64|x64|x86_64)' | grep -viE 'debug|sha|sig' | head -1)"
+          test -n "$name" || { echo "::error::No Linux x86-64 SDK in the release."; exit 1; }
+          gh release download v0.10.0 --repo rexglue/rexglue-sdk --pattern "$name"
+          case "$name" in *.zip) unzip -q "$name";; *) tar -xf "$name";; esac
+          bin="$(find . -type f -name rexglue | head -1)"; test -n "$bin"; chmod +x "$bin"
+          echo "REXGLUE=$PWD/${bin#./}" >> "$GITHUB_ENV"
+          ldd "$bin" | grep "not found" || true
+          "$bin" --help 2>&1 | head -5 || true
+      - name: Download the disc image and take out default.xex
+        env: {GAME_URL: '${{ secrets.GAME_URL }}'}
+        run: |
+          set -euo pipefail
+          df -h /mnt "$RUNNER_TEMP" | cat
+          iso="$RUNNER_TEMP/disc.iso"
+          pip install -q gdown
+          case "$GAME_URL" in
+            *drive.google.com*|*drive.usercontent.google.com*)
+              id="$(printf '%s' "$GAME_URL" | sed -nE 's#.*/d/([-A-Za-z0-9_]+).*#\1#p; s#.*[?&]id=([-A-Za-z0-9_]+).*#\1#p' | head -1)"
+              echo "::add-mask::$id"
+              python3 -m gdown "$id" -O "$iso" >/dev/null 2>&1 || { echo "::error::Google Drive did not give the file: share it with anyone who has the link, or its daily download limit is reached."; exit 1; } ;;
+            *) curl -sSL --proto '=https' --fail --retry 3 -A 'Mozilla/5.0' -o "$iso" "$GAME_URL" 2>/dev/null || { echo "::error::The link did not give the file."; exit 1; } ;;
+          esac
+          python3 tools/xiso_xex.py "$iso" r4/dist/game/default.xex
+          rm -f "$iso"
+      - name: Translate, find missed functions, translate again
+        run: |
+          set -uo pipefail
+          cd r4
+          run() { "$REXGLUE" codegen config/fnc_manifest.toml --ignore-stamp > "$RUNNER_TEMP/codegen-$1.log" 2>&1; rc=$?
+            echo "== pass $1: exit $rc"; grep -vE '^ *phase' "$RUNNER_TEMP/codegen-$1.log" | grep -iE 'error|warn|unresolved|missing|unknown|unimplement|functions|total' | cut -c1-200 | sort | uniq -c | sort -rn | head -25
+            echo "files: $(find build/generated -name '*.cpp' | wc -l), size: $(du -sm build/generated 2>/dev/null | cut -f1) MB, functions: $(cat $(find build/generated -name '*.cpp') 2>/dev/null | grep -cE '^DEFINE_REX_FUNC')"
+            return $rc; }
+          run 1; first=$?
+          [ $first -eq 0 ] || { tail -25 "$RUNNER_TEMP/codegen-1.log" | cut -c1-240; echo "RESULT translation: stopped at pass 1"; exit 1; }
+          git clone -q --depth 1 https://github.com/kyz/libmspack.git "$RUNNER_TEMP/libmspack"
+          M="$RUNNER_TEMP/libmspack/libmspack/mspack"
+          clang -O2 -w -I"$M" scripts/xexdecode.c "$M/lzxd.c" "$M/system.c" -o "$RUNNER_TEMP/xexdecode"
+          gen="$(dirname "$(find build/generated -name '*_recomp.*.cpp' | head -1)")"
+          python3 scripts/r4_scan_functions.py --xex dist/game/default.xex --generated "$gen" --helper "$RUNNER_TEMP/xexdecode" --out "$RUNNER_TEMP/scan.txt" | grep -vE '^ *0x' | tail -25
+          n="$(grep -cE '^0x' "$RUNNER_TEMP/scan.txt" || true)"; echo "missed functions found by the scan: $n"
+          grep -E '^0x' "$RUNNER_TEMP/scan.txt" | awk '{a=toupper(substr($1,3)); print "0x" a " = { name = \"sub_" a "\" }"}' | while read -r l; do grep -qF "${l%% *}" config/fnc_manifest.toml || echo "$l"; done >> config/fnc_manifest.toml
+          run 2; second=$?
+          [ $second -eq 0 ] || tail -25 "$RUNNER_TEMP/codegen-2.log" | cut -c1-240
+          echo "RESULT translation: pass 1 exit $first, pass 2 exit $second, scan added $n"
