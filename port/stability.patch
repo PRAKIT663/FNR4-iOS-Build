@@ -1,0 +1,56 @@
+--- a/ios/src/ios_main.mm
++++ b/ios/src/ios_main.mm
+@@ -115,4 +115,19 @@
+ }
+ 
++// Stability trial: create Documents/fnc-original.flag before launch to compare.
++bool StabilityTrial(const fs::path& docs) {
++  std::error_code ec;
++  return !fs::exists(docs / "fnc-original.flag", ec);
++}
++
++void PreservePreviousLog(const fs::path& logs) {
++  std::error_code ec;
++  auto current = logs / "fnc.log";
++  auto bytes = fs::file_size(current, ec);
++  if (ec || bytes == 0) return;
++  fs::rename(current, logs / "fnc.previous.log", ec);
++  if (ec) fnc::boot::Trace("stability: could not rotate fnc.log");
++}
++
+ void SetupFightNightRuntimeDirectories(const fs::path& docs, const fs::path& caches, const fs::path& app_support, const fs::path& tmp) {
+   std::error_code ec;
+@@ -157,6 +172,7 @@
+ 
+   // 5. MoltenVK queue submission & command buffer defaults for iOS
+-  setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 1);
+-  setenv("MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS", "1", 1);
++  const bool trial = StabilityTrial(docs);
++  setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", trial ? "1" : "0", 1);
++  setenv("MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS", trial ? "0" : "1", 1);
+   setenv("MVK_CONFIG_RESUME_LOST_DEVICE", "0", 1);
+   setenv("MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE", "1", 1);
+@@ -256,4 +272,9 @@
+   SetArgument(args, "--gpu_sin_msaa=true");
+ 
++  if (StabilityTrial(docs)) {
++    SetArgument(args, "--ios_async_submits=false");
++    SetArgument(args, "--fnc_frame_rate=30");
++    SetArgument(args, "--ios_fps_cap=30");
++  }
+   return args;
+ }
+@@ -286,4 +307,5 @@
+ 
+     // Ensure fnc.log exists with write permissions and has an initial header so it is never 0 KB
++    PreservePreviousLog(docs / "logs");
+     FILE* earlyFnc = std::fopen((docs / "logs" / "fnc.log").c_str(), "w");
+     if (earlyFnc) {
+@@ -321,4 +343,7 @@
+ 
+     fnc::boot::Trace(std::string("game: parsing arguments for: ") + gameSource.string());
++    fnc::boot::Trace(StabilityTrial(docs) ?
++        "stability: S1 requested sync=1 prefill=0 async=0 fps=30" :
++        "stability: original graphics and launcher FPS");
+     auto gameArgs = BuildGameArguments(docs, caches, gameSource);
+ 

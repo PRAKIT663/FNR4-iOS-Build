@@ -1,0 +1,137 @@
+# Fight Night Round 4 (Xbox 360) for iOS: unsigned test IPA, for the owner's own disc.
+# The IPA holds code translated from the game, so it leaves this public repository only inside an AES-256 ZIP.
+# No game file, generated code or compiled code is uploaded or cached.
+# Secrets: GAME_URL (the .iso), ARTIFACT_PASSWORD (16+ characters).
+# Base: trishatiqui1224-ai/fnc-ios (Apache-2.0). Round 4 manifest, scan and hooks: xav12k/FightNightRound4-Android-Port (Apache-2.0).
+name: Build test IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build.yml', 'port/**']
+permissions:
+  contents: read
+concurrency:
+  group: fnr4-ipa
+  cancel-in-progress: true
+env:
+  R4_PIN: c357221fc747c3241289d8eb43627bac64fa392b
+  FNC_PIN: f31b0bb20ddd68b69ed7d2c51ad6239886780a8d
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: mine, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {repository: trishatiqui1224-ai/fnc-ios, ref: '${{ env.FNC_PIN }}', path: source, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {repository: xav12k/FightNightRound4-Android-Port, ref: '${{ env.R4_PIN }}', path: r4, persist-credentials: false}
+      - name: Are the secrets set?
+        env: {GAME_URL: '${{ secrets.GAME_URL }}', PW: '${{ secrets.ARTIFACT_PASSWORD }}'}
+        run: |
+          [ -n "$GAME_URL" ] || { echo "::error::GAME_URL is not set."; exit 1; }
+          [ "${#PW}" -ge 16 ] || { echo "::error::ARTIFACT_PASSWORD needs at least 16 characters."; exit 1; }
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Tools
+        run: |
+          set -euo pipefail
+          echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          command -v ninja || brew install -q ninja
+          python3 -m pip install -q Pillow gdown pyzipper==0.3.6
+          df -h / | tail -1; sysctl -n hw.ncpu hw.memsize | tr '\n' ' '
+      - name: Turn the Champion tree into Round 4
+        run: |
+          set -euo pipefail
+          cd source
+          git apply ../mine/port/stability.patch
+          python3 ../mine/port/port.py . ../r4 ../mine/port
+          rm -rf generated gen.tar.gz
+      - name: Prepare the ReXGlue SDK for iOS
+        run: |
+          set -euo pipefail
+          cd source
+          python3 tools/ios/prepare_sdk.py --sdk ../rexglue-sdk-ios
+          grep -c "R4-MISSING" ../rexglue-sdk-ios/src/system/function_dispatcher.cpp
+      - name: Disc image and translation
+        env: {GAME_URL: '${{ secrets.GAME_URL }}', GH_TOKEN: '${{ github.token }}'}
+        run: |
+          set -euo pipefail
+          iso="$RUNNER_TEMP/disc.iso"
+          case "$GAME_URL" in
+            *drive.google.com*|*drive.usercontent.google.com*)
+              id="$(printf '%s' "$GAME_URL" | sed -nE -e 's#.*/d/([-A-Za-z0-9_]+).*#\1#p' -e 's#.*[?&]id=([-A-Za-z0-9_]+).*#\1#p' | head -1)"
+              echo "::add-mask::$id"
+              python3 -m gdown "$id" -O "$iso" >/dev/null 2>&1 || { echo "::error::Google Drive did not give the file: check the sharing, or its daily download limit is reached."; exit 1; } ;;
+            *) curl -sSL --proto '=https' --fail --retry 3 -A 'Mozilla/5.0' -o "$iso" "$GAME_URL" 2>/dev/null || { echo "::error::The link did not give the file."; exit 1; } ;;
+          esac
+          python3 mine/tools/xiso_xex.py "$iso" r4/dist/game/default.xex | grep -E 'default.xex:|RESULT'
+          rm -f "$iso"
+          mkdir -p "$RUNNER_TEMP/sdk"; cd "$RUNNER_TEMP/sdk"
+          gh release download v0.10.0 --repo rexglue/rexglue-sdk --pattern rexglue-sdk-0.10.0-mac-arm64.zip
+          unzip -q rexglue-sdk-0.10.0-mac-arm64.zip
+          REXGLUE="$PWD/$(find . -type f -name rexglue | head -1)"; chmod +x "$REXGLUE"
+          cd "$GITHUB_WORKSPACE/r4"
+          "$REXGLUE" codegen config/fnc_manifest.toml --ignore-stamp > "$RUNNER_TEMP/cg1.log" 2>&1 || { tail -20 "$RUNNER_TEMP/cg1.log" | cut -c1-200; exit 1; }
+          gen="$(dirname "$(find build/generated -name sources.cmake | sed -n 1p)")"
+          git clone -q --depth 1 https://github.com/kyz/libmspack.git "$RUNNER_TEMP/libmspack"
+          M="$RUNNER_TEMP/libmspack/libmspack/mspack"
+          clang -O2 -w -I"$M" scripts/xexdecode.c "$M/lzxd.c" "$M/system.c" -o "$RUNNER_TEMP/xexdecode"
+          python3 scripts/r4_scan_functions.py --xex dist/game/default.xex --generated "$gen" --helper "$RUNNER_TEMP/xexdecode" --out "$RUNNER_TEMP/scan.txt" | grep -E 'generated|candidates'
+          cat "$RUNNER_TEMP/scan.txt" ../mine/port/extra_functions.txt 2>/dev/null | grep -E '^0x' | awk '{a=toupper(substr($1,3)); if (!(a in s)) {s[a]=1; print "0x" a " = { name = \"sub_" a "\" }"}}' > "$RUNNER_TEMP/add.txt" || true
+          while read -r l; do grep -qF "${l%% *}" config/fnc_manifest.toml || echo "$l" >> config/fnc_manifest.toml; done < "$RUNNER_TEMP/add.txt"
+          "$REXGLUE" codegen config/fnc_manifest.toml --ignore-stamp > "$RUNNER_TEMP/cg2.log" 2>&1 || { tail -20 "$RUNNER_TEMP/cg2.log" | cut -c1-200; exit 1; }
+          rm -rf dist/game
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p source/generated && cp -R "r4/$gen" source/generated/default && rm -rf r4/build
+          cd source
+          python3 tools/patch_codegen_pack_alias.py
+          python3 tools/verify_codegen.py | grep -E 'ok|PASSED'
+      - name: Configure
+        run: |
+          set -euo pipefail
+          cd source/ios
+          export CC="$(xcrun --sdk iphoneos --find clang)" CXX="$(xcrun --sdk iphoneos --find clang++)"
+          cmake --preset ios -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_OBJC_COMPILER="$CC" -DCMAKE_OBJCXX_COMPILER="$CXX" -DCMAKE_ASM_COMPILER="$CC" 2>&1 | tail -25
+      - name: Compile and package
+        run: |
+          set -uo pipefail
+          cd source/ios
+          cmake --build --preset ios --target ipa -- -j 4 -k 20 > "$RUNNER_TEMP/build.log" 2>&1; rc=$?
+          if [ $rc -ne 0 ]; then
+            grep -nE 'error:|Undefined symbols|referenced from|^ld:|FAILED:' "$RUNNER_TEMP/build.log" | cut -c1-260 | head -60
+            tail -15 "$RUNNER_TEMP/build.log" | cut -c1-260
+            exit $rc
+          fi
+          tail -3 "$RUNNER_TEMP/build.log" | cut -c1-200
+      - name: Check and lock the IPA
+        env: {ARTIFACT_PASSWORD: '${{ secrets.ARTIFACT_PASSWORD }}'}
+        shell: python
+        run: |
+          import os, plistlib, pyzipper, re, zipfile
+          from pathlib import Path
+          ipa = Path("source/ios/build/FNCReborn-iOS-unsigned.ipa")
+          with zipfile.ZipFile(ipa) as z:
+              names = z.namelist()
+              assert z.testzip() is None
+              info, = [n for n in names if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)]
+              p = plistlib.loads(z.read(info)); root = info[:-len("Info.plist")]
+              print("app:", p["CFBundleDisplayName"], p["CFBundleIdentifier"], "iOS", p["MinimumOSVersion"])
+              print("frameworks:", sorted({n[len(root) + 11:].split("/")[0] for n in names if n.startswith(root + "Frameworks/")} - {""}))
+              exe = z.read(root + p["CFBundleExecutable"])
+              print("executable MB:", len(exe) >> 20)
+              for need in (b"[R4-DLC]", b"45410894"):
+                  if need not in exe: raise SystemExit(f"missing in the executable: {need}")
+              bad = [n for n in names if n.lower().endswith((".xex", ".iso", ".big"))]
+              if bad: raise SystemExit(f"game files in the IPA: {bad}")
+          pw = os.environ["ARTIFACT_PASSWORD"].encode()
+          with pyzipper.AESZipFile("FNR4-IPA.zip", "w", compression=pyzipper.ZIP_STORED, encryption=pyzipper.WZ_AES) as z:
+              z.setpassword(pw); z.write(ipa, "FNR4-test.ipa")
+          with pyzipper.AESZipFile("FNR4-IPA.zip") as z:
+              z.setpassword(pw); assert z.read("FNR4-test.ipa") == ipa.read_bytes()
+          print("IPA bytes:", ipa.stat().st_size)
+      - uses: actions/upload-artifact@v4
+        with: {name: FNR4-IPA, path: FNR4-IPA.zip, compression-level: 0, retention-days: 14, if-no-files-found: error}

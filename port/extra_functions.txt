@@ -1,0 +1,1 @@
+# Function addresses found missing at run time ([R4-MISSING] lines in fnc.log), one 0x... a line.
