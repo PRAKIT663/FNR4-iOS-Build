@@ -59,7 +59,7 @@ jobs:
           rm -f "$iso"
       - name: Translate, find missed functions, translate again
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           cd r4
           run() { "$REXGLUE" codegen config/fnc_manifest.toml --ignore-stamp > "$RUNNER_TEMP/codegen-$1.log" 2>&1; rc=$?
             echo "== pass $1: exit $rc"; grep -vE '^ *phase' "$RUNNER_TEMP/codegen-$1.log" | grep -iE 'error|warn|unresolved|missing|unknown|unimplement|functions|total' | cut -c1-200 | sort | uniq -c | sort -rn | head -25
