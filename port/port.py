@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.9.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.9.1")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -723,7 +723,12 @@ edit("tools/ios/patch_ios_fps_cap.py", ("  last_swap_vblank = nfsmw_vblank_seq.l
 # knows no button punches without its update; the pad was tuned for Champion, where one flick is enough, and turned "up" into nothing.
 # A flick now plays the whole movement, and so do the buttons of the button styles.
 edit("ios/src/touch_controls.mm",
-     ("  if (g_virtual_pad && axis >= 0 && axis < 6) {\n", "  if (axis >= 0 && axis < 6) g_axis_now[axis] = value;\n  if (g_virtual_pad && axis >= 0 && axis < 6) {\n"),
+     ("  if (g_virtual_pad && axis >= 0 && axis < 6) {\n", """  if (axis >= 0 && axis < 6) g_axis_now[axis] = value;
+  // SDL reads a trigger from -32768 (up) to 32767 (down). 0 left it half pressed for good: after one touch of RT or LT the
+  // boxer kept blocking or leaning and no punch came out.
+  if (axis == kFNCAxisTriggerLeft || axis == kFNCAxisTriggerRight) value = Sint16(int(value) * 2 - (value == 32767 ? 32767 : 32768));
+  if (g_virtual_pad && axis >= 0 && axis < 6) {
+"""),
      ("""  if (g_virtual_pad && button >= 0) {
     SDL_SetJoystickVirtualButton(g_virtual_pad, button, pressed);
   }
