@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.2.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.3.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -296,6 +296,98 @@ edit("ios/src/launcher.mm",
 
   return dict;
 """))
+# 7g. The user's own cover above the tabs (a picture they pick; nothing is bundled). The render scale is a whole number in the engine:
+# 0.75x and 1.5x did nothing. A test mode that never reads back the images repeated every frame.
+edit("ios/CMakeLists.txt", ('    "-framework UIKit"\n', '    "-framework UIKit"\n    "-framework PhotosUI"\n'))
+edit("ios/src/launcher.mm",
+     ("#import <UIKit/UIKit.h>\n", "#import <PhotosUI/PhotosUI.h>\n#import <UIKit/UIKit.h>\n"),
+     ('            {{@"0.75x (540p Battery Saver)", @"0.75"},\n             {@"1x (720p Console Default)", @"1"},\n             {@"1.5x (1080p Enhanced)", @"1.5"},\n',
+      '            {{@"1x (720p Console Default)", @"1"},\n'),
+     ('            {{@"Smart (Accurate and responsive)", @"smart"},\n',
+      '            {{@"Smart (Accurate and responsive)", @"smart"},\n             {@"ลื่นที่สุด (ทดลอง)", @"skip"},\n'),
+     ('  args.push_back(std::string("--readback_resolve=") + rb.UTF8String);\n',
+      '  const bool skip_steady = [rb isEqualToString:@"skip"];\n  if (skip_steady) rb = @"smart";\n'
+      '  args.push_back(std::string("--readback_resolve=") + rb.UTF8String);\n'
+      '  args.push_back(std::string("--readback_resolve_smart_skip_steady=") + (skip_steady ? "true" : "false"));\n'),
+     ("""    WriteSettings(documents, dict);
+  }
+
+  return dict;
+""", """    WriteSettings(documents, dict);
+  }
+  if ([dict[@"settings_version"] intValue] < 12) {
+    dict[@"settings_version"] = @"12";
+    dict[@"scale"] = [dict[@"scale"] isEqualToString:@"2"] ? @"2" : @"1";
+    dict[@"fps_cap"] = @"60";
+    WriteSettings(documents, dict);
+  }
+
+  return dict;
+"""),
+     ("""           {@"choose_folder", OptionType::kAction,""", """           {@"cover", OptionType::kAction, @"เลือกรูปปก...",
+            @"เลือกรูปจากคลังภาพมาแสดงด้านบนหน้านี้ รูปเก็บอยู่ในเครื่องของคุณเท่านั้น",
+            @""},
+           {@"choose_folder", OptionType::kAction,"""),
+     ("""  UIView* header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 52)];
+""", """  [self buildHeader:segmentedControl];
+}
+
+- (void)buildHeader:(UISegmentedControl*)segmentedControl {
+  UIImage* cover = [UIImage imageWithContentsOfFile:[NSString stringWithUTF8String:(_documentsPath / "cover.jpg").c_str()]];
+  const CGFloat coverHeight = cover ? 170 : 0;
+  UIView* header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 52 + coverHeight)];
+  if (cover) {
+    UIImageView* view = [[UIImageView alloc] initWithImage:cover];
+    view.contentMode = UIViewContentModeScaleAspectFit;
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+      [view.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],
+      [view.heightAnchor constraintEqualToConstant:coverHeight - 8],
+      [view.leadingAnchor constraintEqualToAnchor:header.layoutMarginsGuide.leadingAnchor],
+      [view.trailingAnchor constraintEqualToAnchor:header.layoutMarginsGuide.trailingAnchor],
+    ]];
+  }
+"""),
+     ("[segmentedControl.centerYAnchor constraintEqualToAnchor:header.centerYAnchor]", "[segmentedControl.centerYAnchor constraintEqualToAnchor:header.bottomAnchor constant:-26]"),
+     ("- (void)tabChanged:(UISegmentedControl*)sender {", """- (void)picker:(PHPickerViewController*)picker didFinishPicking:(NSArray<PHPickerResult*>*)results {
+  [picker dismissViewControllerAnimated:YES completion:nil];
+  NSItemProvider* item = results.firstObject.itemProvider;
+  if (![item canLoadObjectOfClass:UIImage.class]) return;
+  NSString* path = [NSString stringWithUTF8String:(_documentsPath / "cover.jpg").c_str()];
+  [item loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError*) {
+    UIImage* image = (UIImage*)object;
+    if (!image || image.size.width < 1 || image.size.height < 1) return;
+    const CGFloat scale = MIN(1.0, 1200.0 / MAX(image.size.width, image.size.height));
+    const CGSize size = CGSizeMake(image.size.width * scale, image.size.height * scale);
+    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    UIImage* small = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext*) {
+      [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
+    }];
+    if (![UIImageJPEGRepresentation(small, 0.9) writeToFile:path atomically:YES]) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      UISegmentedControl* tabs = [[UISegmentedControl alloc] initWithItems:TabTitles()];
+      tabs.selectedSegmentIndex = self->_currentTab;
+      [tabs addTarget:self action:@selector(tabChanged:) forControlEvents:UIControlEventValueChanged];
+      [self buildHeader:tabs];
+    });
+  }];
+}
+
+- (void)tabChanged:(UISegmentedControl*)sender {"""),
+     ("""    } else if ([optKey isEqualToString:@"choose_folder"]) {""", """    } else if ([optKey isEqualToString:@"cover"]) {
+      PHPickerConfiguration* configuration = [[PHPickerConfiguration alloc] init];
+      configuration.filter = PHPickerFilter.imagesFilter;
+      PHPickerViewController* photos = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+      photos.delegate = self;
+      [self presentViewController:photos animated:YES completion:nil];
+    } else if ([optKey isEqualToString:@"choose_folder"]) {"""),
+)
+p = base / "ios/src/launcher.mm"; s = p.read_text(encoding="utf-8")
+s, n = re.subn(r"UIDocumentPickerDelegate(?=[,>])", "UIDocumentPickerDelegate, PHPickerViewControllerDelegate", s)
+if n != 1: sys.exit(f"launcher: the picker protocol appears {n} times")
+p.write_text(s, encoding="utf-8")
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
 for f in ("ios/src/launcher.mm", "ios/src/save_manager.mm"):

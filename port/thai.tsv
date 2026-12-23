@@ -30,10 +30,8 @@ Fit this screen	เต็มจอ
 16:9 (Console)	16:9 (แบบ Xbox)
 4:3 (iPad Native)	4:3 (iPad)
 Render resolution	ความละเอียดภาพ
-1x is Xbox 360's native 720p. 1.5x (1080p) and 2x (1440p) give razor-sharp rendering on Retina displays.	1x คือ 720p เท่าเครื่อง Xbox ลดลงจะลื่นและเย็นขึ้น เพิ่มขึ้นจะคมแต่ช้าลง
-0.75x (540p Battery Saver)	0.75x (540p ประหยัดแบต)
+1x is Xbox 360's native 720p. 1.5x (1080p) and 2x (1440p) give razor-sharp rendering on Retina displays.	1x คือ 720p เท่าเครื่อง Xbox 2x คมขึ้นแต่ช้าลงมาก แนะนำ 1x
 1x (720p Console Default)	1x (720p ค่าเริ่มต้น)
-1.5x (1080p Enhanced)	1.5x (1080p)
 2x (1440p Ultra)	2x (1440p)
 Frame rate cap	เพดานเฟรมเรต
 60 FPS is default recompiled speed. 30 FPS matches original console. 120 FPS unlocks Apple ProMotion.	เป็นเพดานสูงสุด ไม่ใช่ค่าที่รับประกัน ถ้าเครื่องวาดไม่ทันจะต่ำกว่านี้ แนะนำ 60
