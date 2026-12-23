@@ -56,6 +56,8 @@ jobs:
           cd source
           python3 tools/ios/prepare_sdk.py --sdk ../rexglue-sdk-ios
           grep -c "R4-MISSING" ../rexglue-sdk-ios/src/system/function_dispatcher.cpp
+          grep -c "R4-STACK" ../rexglue-sdk-ios/src/system/xmemory.cpp
+          grep -c "R4-IO" ../rexglue-sdk-ios/src/kernel/xboxkrnl/xboxkrnl_io.cpp
       - name: Disc image and translation
         env: {GAME_URL: '${{ secrets.GAME_URL }}', GH_TOKEN: '${{ github.token }}'}
         run: |

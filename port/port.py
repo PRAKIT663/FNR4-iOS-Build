@@ -35,7 +35,7 @@ hooks = (r4 / "project/src/fnc_hooks.cpp").read_text(encoding="utf-8")
 if "sub_82764440" not in hooks:
     sys.exit("Round 4 hooks changed")
 (base / "src/fnc_hooks.cpp").write_text(
-    hooks + '\nREXCVAR_DEFINE_DOUBLE(fnc_frame_rate, 60.0, "Game", "Not used by Round 4: the launcher passes it");\n', encoding="utf-8")
+    hooks + (here / "round4_hooks.inc").read_text(encoding="utf-8") + '\nREXCVAR_DEFINE_DOUBLE(fnc_frame_rate, 60.0, "Game", "Not used by Round 4: the launcher passes it");\n', encoding="utf-8")
 
 # 3. DLC packages are unpacked, not copied.
 edit("src/fnc_app.h",
@@ -88,6 +88,30 @@ edit("tools/ios/patch_ios_invalid_call_log.py",
   if (base && first) {
     auto read32'''),
      ("#include <cstring>  // LOCAL PATCH", "#include <atomic>\n#include <cstring>  // LOCAL PATCH"))
+
+# A crash on a null pointer names the callers, and the log lists the files the game opens.
+edit("tools/parche_diagnostico.py",
+     ("              c.r31.u32);\n#if defined(__APPLE__)", '''              c.r31.u32);
+          {
+            std::string cadena;
+            uint32_t sp = c.r1.u32;
+            for (int i = 0; i < 20 && sp >= 0x70000000u && sp < 0x80000000u && (sp & 3) == 0; ++i) {
+              const uint32_t up = rex::memory::load_and_swap<uint32_t>(TranslateVirtual<const uint8_t*>(sp));
+              if (up <= sp || up - sp > 0x40000 || up >= 0x80000000u) break;
+              cadena += fmt::format(" <- 0x{:08X}",
+                                    rex::memory::load_and_swap<uint32_t>(TranslateVirtual<const uint8_t*>(up - 8)));
+              sp = up;
+            }
+            REXSYS_ERROR("  [R4-STACK]{}", cadena);
+          }
+#if defined(__APPLE__)'''))
+edit("tools/ios/patch_ios_invalid_call_log.py",
+     ('    (FILE, "the trap logs the caller", TRAP_ANCHOR, TRAP_NEW),\n', '''    (FILE, "the trap logs the caller", TRAP_ANCHOR, TRAP_NEW),
+    ("src/kernel/xboxkrnl/xboxkrnl_io.cpp", "log opened files",
+     \'\'\'    REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);\n\'\'\',
+     \'\'\'    REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
+    REXKRNL_INFO("[R4-IO] open '{}' -> handle={:#x}", target_path, handle);\n\'\'\'),
+'''))
 
 # 6. Title ID and names in the app. The 82-byte Champion pipeline cache seed is left out.
 for f in [base / "ios/CMakeLists.txt", *sorted((base / "ios/src").rglob("*"))]:
