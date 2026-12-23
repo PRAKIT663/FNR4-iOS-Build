@@ -1,0 +1,68 @@
+# Reads a few translated functions around a crash address. The excerpt is encrypted for the maintainer's key
+# (tools/look-cert.pem) before it is uploaded, and the artifact is deleted after a day. Addresses: tools/look.txt.
+name: Look at a crash
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/look.txt']
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          repository: xav12k/FightNightRound4-Android-Port
+          ref: c357221fc747c3241289d8eb43627bac64fa392b
+          path: r4
+          persist-credentials: false
+      - name: Is GAME_URL set?
+        env: {GAME_URL: '${{ secrets.GAME_URL }}'}
+        run: |
+          if [ -z "$GAME_URL" ]; then echo "::error::The secret GAME_URL is not set yet."; exit 1; fi
+      - name: Get the ReXGlue translator
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sdk" && cd "$RUNNER_TEMP/sdk"
+          gh release view v0.10.0 --repo rexglue/rexglue-sdk --json assets --jq '.assets[].name'
+          name="$(gh release view v0.10.0 --repo rexglue/rexglue-sdk --json assets --jq '.assets[].name' | grep -iE 'linux.*(amd64|x64|x86_64)' | grep -viE 'debug|sha|sig' | head -1)"
+          test -n "$name" || { echo "::error::No Linux x86-64 SDK in the release."; exit 1; }
+          gh release download v0.10.0 --repo rexglue/rexglue-sdk --pattern "$name"
+          case "$name" in *.zip) unzip -q "$name";; *) tar -xf "$name";; esac
+          bin="$(find . -type f -name rexglue | head -1)"; test -n "$bin"; chmod +x "$bin"
+          echo "REXGLUE=$PWD/${bin#./}" >> "$GITHUB_ENV"
+          ldd "$bin" | grep "not found" || true
+          "$bin" --help 2>&1 | head -5 || true
+      - name: Download the disc image and take out default.xex
+        env: {GAME_URL: '${{ secrets.GAME_URL }}'}
+        run: |
+          set -euo pipefail
+          df -h /mnt "$RUNNER_TEMP" | cat
+          iso="$RUNNER_TEMP/disc.iso"
+          pip install -q gdown
+          case "$GAME_URL" in
+            *drive.google.com*|*drive.usercontent.google.com*)
+              id="$(printf '%s' "$GAME_URL" | sed -nE 's#.*/d/([-A-Za-z0-9_]+).*#\1#p; s#.*[?&]id=([-A-Za-z0-9_]+).*#\1#p' | head -1)"
+              echo "::add-mask::$id"
+              python3 -m gdown "$id" -O "$iso" >/dev/null 2>&1 || { echo "::error::Google Drive did not give the file: share it with anyone who has the link, or its daily download limit is reached."; exit 1; } ;;
+            *) curl -sSL --proto '=https' --fail --retry 3 -A 'Mozilla/5.0' -o "$iso" "$GAME_URL" 2>/dev/null || { echo "::error::The link did not give the file."; exit 1; } ;;
+          esac
+          python3 tools/xiso_xex.py "$iso" r4/dist/game/default.xex
+          rm -f "$iso"
+      - name: Translate and cut out the functions
+        run: |
+          set -euo pipefail
+          cd r4
+          "$REXGLUE" codegen config/fnc_manifest.toml --ignore-stamp > "$RUNNER_TEMP/cg.log" 2>&1
+          read -r up down addrs < <(grep -v '^#' ../tools/look.txt)
+          python3 ../tools/look.py build/generated "$RUNNER_TEMP/look.txt" "$up" "$down" $addrs
+          xz -9 "$RUNNER_TEMP/look.txt"
+          openssl cms -encrypt -aes256 -binary -outform DER -in "$RUNNER_TEMP/look.txt.xz" -out "$RUNNER_TEMP/look.cms" ../tools/look-cert.pem
+      - uses: actions/upload-artifact@v4
+        with: {name: look, path: '${{ runner.temp }}/look.cms', retention-days: 1}
