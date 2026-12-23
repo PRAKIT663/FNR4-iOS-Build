@@ -270,9 +270,62 @@ edit("ios/src/touch_controls.mm",
       since = at;
     }];
 """))
+
+# 7e2. Movies and loading screens leave the outer 10 columns and 6 rows of the 1280x720 image undrawn; what is left in the console's video
+# memory there flashed as white and red bars (a TV hid them as overscan). Black bars over that edge, above the game, below the buttons.
+edit("ios/src/touch_controls.mm",
+     ("#pragma mark - Public API (fnc::touch)\n", """@interface R4EdgeMask : UIView
+@end
+@implementation R4EdgeMask {
+  UIView* _bars[4];
+}
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  const CGSize s = self.bounds.size;
+  const CGFloat unit = MIN(s.width / 1280, s.height / 720);
+  const CGFloat w = 1280 * unit, h = 720 * unit, x = (s.width - w) / 2, y = (s.height - h) / 2;
+  const CGFloat side = 10 * unit + 0.5, edge = 6 * unit + 0.5;
+  const CGRect frames[4] = {CGRectMake(x - 1, y, side + 1, h), CGRectMake(x + w - side, y, side + 1, h),
+                            CGRectMake(x, y - 1, w, edge + 1), CGRectMake(x, y + h - edge, w, edge + 1)};
+  for (int i = 0; i < 4; ++i) {
+    if (!_bars[i]) {
+      _bars[i] = [[UIView alloc] init];
+      _bars[i].backgroundColor = UIColor.blackColor;
+      [self addSubview:_bars[i]];
+    }
+    _bars[i].frame = frames[i];
+  }
+}
+@end
+
+#pragma mark - Public API (fnc::touch)
+"""),
+     ("void InstallFpsCounter() {\n", """void InstallEdgeMask() {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    static R4EdgeMask* mask = nil;
+    if (mask) return;
+    UIView* window = g_overlay_container.superview;
+    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+      if (window || ![scene isKindOfClass:UIWindowScene.class]) continue;
+      for (UIWindow* w in ((UIWindowScene*)scene).windows) {
+        if (w.isKeyWindow) { window = w; break; }
+      }
+    }
+    if (!window) return;
+    mask = [[R4EdgeMask alloc] initWithFrame:window.bounds];
+    mask.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    mask.userInteractionEnabled = NO;
+    if (g_overlay_container.superview == window) [window insertSubview:mask belowSubview:g_overlay_container];
+    else [window addSubview:mask];
+  });
+}
+
+void InstallFpsCounter() {
+"""))
+edit("ios/src/touch_controls.h", ("void InstallFpsCounter();\n", "void InstallFpsCounter();\nvoid InstallEdgeMask();\n"))
 p = base / "ios/src/touch_controls.mm"; t = p.read_text(encoding="utf-8")
 p.write_text("#include <dlfcn.h>\n#import <QuartzCore/QuartzCore.h>\n" + t, encoding="utf-8")
-edit("ios/src/ios_main.mm", ("    fnc::touch::InstallFpsCounter();", "    if ([touchSettings[@\"show_fps\"] boolValue]) fnc::touch::InstallFpsCounter();"),
+edit("ios/src/ios_main.mm", ("    fnc::touch::InstallFpsCounter();", "    if ([touchSettings[@\"show_fps\"] boolValue]) fnc::touch::InstallFpsCounter();\n    if (![touchSettings[@\"aspect\"] isEqualToString:@\"4:3\"]) fnc::touch::InstallEdgeMask();"),
      ("      dispatch_async(dispatch_get_main_queue(), ^{ fnc::gpu_capture::InstallButton(); });", "      // the Metal capture button is left out"))
 
 # 7f. Launcher: settings that do nothing or are Champion's go; both logs are exported; Thai.
