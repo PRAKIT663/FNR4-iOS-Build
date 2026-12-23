@@ -17,7 +17,34 @@ for f in sorted(gen.rglob("*.cpp")):
         calls[a] = {int(x, 16) for x in re.findall(r"\bsub_([0-9A-F]{8})\(ctx", part)}
         for t in calls[a]: callers[t].add(a)
 starts = sorted(funcs)
-roots = {starts[bisect.bisect_right(starts, int(x, 16)) - 1] for x in sys.argv[5:]}
+# "@ADDR" means: every function that touches that global. Stores first; reads are only listed.
+def touched(part):
+    regs, got = {}, []
+    for m in re.finditer(r"(?m)^\s*// (\S+) (.*)$", part):
+        op, args = m[1], m[2].strip()
+        q = re.match(r"(r\d+),(-?\d+)$", args) if op == "lis" else None
+        if q: regs[q[1]] = (int(q[2]) << 16) & 0xFFFFFFFF; continue
+        q = re.match(r"([rfv]\d+),(-?\d+)\((r\d+)\)$", args)
+        if q:
+            if q[3] in regs: got.append((op, (regs[q[3]] + int(q[2])) & 0xFFFFFFFF))
+            if op.startswith("l") and op != "lfs" and q[1][0] == "r" and not op.startswith("lf"): regs.pop(q[1], None)
+            continue
+        q = re.match(r"(r\d+),(r\d+),(-?\d+)$", args) if op == "addi" else None
+        if q and q[2] in regs:
+            regs[q[1]] = (regs[q[2]] + int(q[3])) & 0xFFFFFFFF; got.append(("addr", regs[q[1]])); continue
+        q = re.match(r"(r\d+),", args)
+        if q and not op.startswith(("st", "cmp", "mt")): regs.pop(q[1], None)
+    return got
+refs = {a: touched(p) for a, p in funcs.items()}
+roots, head = set(), []
+for x in sys.argv[5:]:
+    if x[0] == "@":
+        g = int(x[1:], 16)
+        for a, r in refs.items():
+            ops = sorted({op for op, t in r if t == g})
+            if ops: head.append(f"// GLOBAL {g:08X} {a:08X} {' '.join(ops)}")
+            if any(op.startswith("st") or op == "addr" for op in ops): roots.add(a)
+    else: roots.add(starts[bisect.bisect_right(starts, int(x, 16)) - 1])
 want = dict.fromkeys(roots, "root")
 for step, table, name in ((up, callers, "caller"), (down, calls, "callee")):
     edge = set(roots)
@@ -26,5 +53,15 @@ for step, table, name in ((up, callers, "caller"), (down, calls, "callee")):
         if len(edge) > 60: edge = set(sorted(edge, key=lambda t: len(funcs[t]))[:60])
         for t in edge: want.setdefault(t, f"{name} {n + 1}")
 text = "".join(f"// #### {want[a]} | callers: {' '.join(f'{c:08X}' for c in sorted(callers[a])[:12])}\n{funcs[a]}\n" for a in sorted(want))
+strings = {}
+if Path("image.bin").exists():
+    img = Path("image.bin").read_bytes()
+    for a in want:
+        for op, t in refs[a]:
+            o = t - 0x82000000
+            if op == "addr" and 0 <= o < len(img):
+                b = img[o:o + 120].split(b"\0")[0]
+                if len(b) > 3 and all(31 < c < 127 for c in b): strings[t] = f"// STRING {a:08X} {t:08X} {b.decode()}"
+text = "\n".join(head + sorted(strings.values())) + "\n" + text
 out.write_text(text)
 print(f"{len(want)} functions, {len(text) // 1024} KB")

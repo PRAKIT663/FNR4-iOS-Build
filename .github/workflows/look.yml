@@ -61,7 +61,10 @@ jobs:
           cd r4
           "$REXGLUE" codegen config/fnc_manifest.toml --ignore-stamp > "$RUNNER_TEMP/cg.log" 2>&1
           read -r up down addrs < <(grep -v '^#' ../tools/look.txt)
-          python3 ../tools/look.py build/generated "$RUNNER_TEMP/look.txt" "$up" "$down" $addrs
+          git clone -q --depth 1 https://github.com/kyz/libmspack.git "$RUNNER_TEMP/m"; M="$RUNNER_TEMP/m/libmspack/mspack"
+          clang -O2 -w -I"$M" scripts/xexdecode.c "$M/lzxd.c" "$M/system.c" -o "$RUNNER_TEMP/xexdecode"
+          python3 -c "import sys; sys.path.insert(0,'scripts'); import r4_scan_functions as r; open('image.bin','wb').write(r.decode_xex('dist/game/default.xex', sys.argv[1]))" "$RUNNER_TEMP/xexdecode" > /dev/null
+          python3 ../tools/look.py build/generated "$RUNNER_TEMP/look.txt" "$up" "$down" $addrs; rm -f image.bin
           xz -9 "$RUNNER_TEMP/look.txt"
           openssl cms -encrypt -aes256 -binary -outform DER -in "$RUNNER_TEMP/look.txt.xz" -out "$RUNNER_TEMP/look.cms" ../tools/look-cert.pem
           echo "LOOK BEGIN"; base64 -w 4000 "$RUNNER_TEMP/look.cms"; echo "LOOK END"
