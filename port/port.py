@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.4.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.5.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -182,6 +182,32 @@ GAP_ANCHOR = \'\'\'    if (driver->frames_queued_.empty()) {
       if (sdl_callback_count < 10) {
 \'\'\'
 GAP_NEW = \'\'\'#if REX_PLATFORM_IOS
+    {
+      // The sound thread was late in fights: 5 ms holes at the edges of the device's 1024-sample buffers, hundreds a minute.
+      static thread_local bool r4_realtime = false;
+      if (!r4_realtime) {
+        r4_realtime = true;
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        const auto ticks = [&](double ns) { return uint32_t(ns * tb.denom / tb.numer); };
+        thread_time_constraint_policy_data_t policy;
+        policy.period = ticks(42e6);
+        policy.computation = ticks(3e6);
+        policy.constraint = ticks(10e6);
+        policy.preemptible = 1;
+        const kern_return_t kr =
+            thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                              reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+        REXAPU_INFO("[R4-AUDIO] real-time priority for the sound thread: {}", kr == KERN_SUCCESS ? "set" : "FAILED");
+      }
+    }
+    static auto r4_last = std::chrono::steady_clock::now();
+    static double r4_late = 0;
+    {
+      const auto at = std::chrono::steady_clock::now();
+      r4_late = std::max(r4_late, std::chrono::duration<double, std::milli>(at - r4_last).count());
+      r4_last = at;
+    }
     static bool r4_started = false, r4_refill = false;
     static uint32_t r4_gaps = 0, r4_silent = 0, r4_waited = 0;
     static size_t r4_lowest = SIZE_MAX;
@@ -201,8 +227,9 @@ GAP_NEW = \'\'\'#if REX_PLATFORM_IOS
       r4_silent += r4_refill ? 1 : 0;
       const auto now = std::chrono::steady_clock::now();
       if (now - r4_since >= std::chrono::seconds(5)) {
-        REXAPU_INFO("[R4-AUDIO] 5 s: {} gaps, {} ms of silence, fewest frames waiting {}", r4_gaps, r4_silent * 16 / 3,
-                    r4_lowest);
+        REXAPU_INFO("[R4-AUDIO] 5 s: {} gaps, {} ms of silence, fewest frames waiting {}, longest wait between requests {:.0f} ms", r4_gaps,
+                    r4_silent * 16 / 3, r4_lowest, r4_late);
+        r4_late = 0;
         r4_since = now;
         r4_gaps = r4_silent = 0;
         r4_lowest = SIZE_MAX;
@@ -233,8 +260,10 @@ BLOCKS = [
     ("src/system/xmemory.cpp", "watch a host page when any guest page in it is writable", WATCH_ANCHOR, WATCH_NEW),
     ("src/system/xmemory.cpp", "unprotect a host page when any guest page in it is writable", UNWATCH_ANCHOR, UNWATCH_NEW),
     ("src/graphics/fnc_swap_counter.cpp", "the frame count for the FPS label", COUNT_ANCHOR, COUNT_NEW),
-    ("src/audio/sdl/sdl_audio_driver.cpp", "includes", "#include <array>\\n", "#include <array>\\n#include <chrono>\\n#include <cstdint>\\n"),
+    ("src/audio/sdl/sdl_audio_driver.cpp", "includes", "#include <array>\\n", "#include <array>\\n#if defined(__APPLE__)\\n#include <mach/mach.h>\\n#include <mach/mach_time.h>\\n#include <pthread.h>\\n#endif\\n#include <chrono>\\n#include <cstdint>\\n"),
     ("src/audio/sdl/sdl_audio_driver.cpp", "refill after a gap", GAP_ANCHOR, GAP_NEW),
+    ("src/audio/sdl/sdl_audio_driver.cpp", "device buffers of 2048 samples", '  SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");\\n',
+     '  SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");\\n#if REX_PLATFORM_IOS\\n  SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "2048");\\n#endif\\n'),
 """))
 
 # 7e. The FPS label was a fixed text ("60.0 FPS"): count the game's own frames. The Metal capture button goes.
@@ -480,6 +509,7 @@ edit("ios/src/ios_main.mm",
     }
     auto gameArgs = BuildGameArguments(docs, caches, gameSource);
 """),
+     ('"--audio_maxqframes=64"', '"--audio_maxqframes=48"'),   # the device holds 64 ms more now: the delay stays about the same
      ('      "--ios_log_movie_shader_disasm=true",\n      "--ios_texture_stats=true",\n', '      "--ios_log_movie_shader_disasm=false",\n      "--ios_texture_stats=false",\n'))
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
