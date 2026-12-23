@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.3.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.4.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -279,6 +279,27 @@ edit("ios/src/touch_controls.mm",
 @implementation R4EdgeMask {
   UIView* _bars[4];
 }
+// Black until the first movie runs: the game's first ~15 frames show memory it never filled (pink).
+- (void)coverStart {
+  UIView* cover = [[UIView alloc] initWithFrame:self.bounds];
+  cover.backgroundColor = UIColor.blackColor;
+  cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  [self addSubview:cover];
+  const CFTimeInterval start = CACurrentMediaTime();
+  [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer* timer) {
+    using SwapCount = uint64_t (*)();
+    SwapCount count = nullptr;
+    NSString* path = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"librexgpu-xenos.dylib"];
+    if (void* library = dlopen(path.fileSystemRepresentation, RTLD_LAZY | RTLD_NOLOAD)) {
+      count = reinterpret_cast<SwapCount>(dlsym(library, "fnc_gpu_swap_count"));
+      dlclose(library);
+    }
+    if ((count && count() >= 20) || CACurrentMediaTime() - start > 15) {
+      [cover removeFromSuperview];
+      [timer invalidate];
+    }
+  }];
+}
 - (void)layoutSubviews {
   [super layoutSubviews];
   const CGSize s = self.bounds.size;
@@ -317,6 +338,7 @@ edit("ios/src/touch_controls.mm",
     mask.userInteractionEnabled = NO;
     if (g_overlay_container.superview == window) [window insertSubview:mask belowSubview:g_overlay_container];
     else [window addSubview:mask];
+    [mask coverStart];
   });
 }
 
@@ -441,6 +463,24 @@ p = base / "ios/src/launcher.mm"; s = p.read_text(encoding="utf-8")
 s, n = re.subn(r"UIDocumentPickerDelegate(?=[,>])", "UIDocumentPickerDelegate, PHPickerViewControllerDelegate", s)
 if n != 1: sys.exit(f"launcher: the picker protocol appears {n} times")
 p.write_text(s, encoding="utf-8")
+# 7h. Fast mode: in fights the GPU is never waited for; the command thread is the limit, and 6-11 ms of its frame is MoltenVK encoding the
+# Metal commands inside vkQueueSubmit. Let MoltenVK do that on its own thread. A switch brings the old way back. The statistics go.
+edit("ios/src/launcher.mm", ("""           {@"async_pipelines", OptionType::kSwitch,""", """           {@"fast_submit", OptionType::kSwitch, @"โหมดลื่น",
+            @"แบ่งงานวาดภาพไปอีกคอร์ ถ้าเกมเด้งหรือภาพเพี้ยนให้ปิด",
+            @"true"},
+           {@"async_pipelines", OptionType::kSwitch,"""))
+edit("ios/src/ios_main.mm",
+     ("    auto gameArgs = BuildGameArguments(docs, caches, gameSource);\n", """    {
+      const bool fast = [fnc::launcher::ReadSettings(docs)[@"fast_submit"] boolValue];
+      if (fast) {
+        setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 1);
+        setenv("MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS", "0", 1);
+      }
+      fnc::boot::Trace(fast ? "round 4: fast mode, Metal encoding on its own thread" : "round 4: fast mode off");
+    }
+    auto gameArgs = BuildGameArguments(docs, caches, gameSource);
+"""),
+     ('      "--ios_log_movie_shader_disasm=true",\n      "--ios_texture_stats=true",\n', '      "--ios_log_movie_shader_disasm=false",\n      "--ios_texture_stats=false",\n'))
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
 for f in ("ios/src/launcher.mm", "ios/src/save_manager.mm"):
