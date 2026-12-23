@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.1.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.2.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -124,6 +124,187 @@ edit("ios/CMakeLists.txt", ('    COMMAND ${CMAKE_COMMAND} -E copy_if_different "
 # 7. Settings file: Champion's camera keys out.
 p = base / "config/FNCReborn.toml"
 p.write_text("\n".join(l for l in p.read_text(encoding="utf-8").replace("45410915", "45410894").splitlines() if not re.match(r"fnc_(fp|tp|view)_", l)) + "\n", encoding="utf-8")
+
+# 7b. Speed: Champion's ring textures are recognised by size (960-1280 KB). Round 4 draws the screen in three strips of 1280x256 and
+# 1280x208 (1280 and 1120 KB) and an exposure image of 1080 KB, so every frame stopped four times for the GPU. The strips are read by the
+# GPU only; the rest is read back a frame late once it repeats, as other sizes are.
+edit("tools/ios/patch_ios_readback_limit.py", ("(res_width == 1280 && res_height == 720)", "res_width == 1280"))
+edit("tools/ios/patch_ios_vulkan_smart_readback.py",
+     ("        (written_length >= 960u * 1024u && written_length <= 1280u * 1024u) ||\n", ""))
+
+# 7c. Black or old textures: an iPhone page (16 KB) holds four of the game's 4 KB pages, but whether writes to it are watched was decided
+# by the first of the four. Now any writable one counts.
+edit("tools/ios/patch_ios_memory.py", ("BLOCKS = [\n", """WATCH_ANCHOR = \'\'\'    rex::memory::PageAccess current_page_access =
+        ToPageAccess(page_table_[guest_page_number].current_protect);
+    bool protect_system_page = false;
+\'\'\'
+WATCH_NEW = \'\'\'    rex::memory::PageAccess current_page_access =
+        ToPageAccess(page_table_[guest_page_number].current_protect);
+#if REX_PLATFORM_IOS
+    {
+      const uint32_t r4_last = std::min(
+          uint32_t(rex::sat_sub(i * system_page_size_ + system_page_size_ - 1, host_address_offset()) >> page_size_shift_),
+          uint32_t(page_table_.size() - 1));
+      for (uint32_t g = guest_page_number + 1;
+           g <= r4_last && current_page_access != rex::memory::PageAccess::kReadWrite; ++g) {
+        const auto access = ToPageAccess(page_table_[g].current_protect);
+        if (access == rex::memory::PageAccess::kReadWrite ||
+            current_page_access == rex::memory::PageAccess::kNoAccess) {
+          current_page_access = access;
+        }
+      }
+    }
+#endif
+    bool protect_system_page = false;
+\'\'\'
+UNWATCH_ANCHOR = \'\'\'        if (ToPageAccess(page_table_[guest_page_number].current_protect) !=
+            rex::memory::PageAccess::kReadWrite) {
+          unprotect_page = false;
+        }
+\'\'\'
+UNWATCH_NEW = \'\'\'#if REX_PLATFORM_IOS
+        const uint32_t r4_last = std::min(
+            uint32_t(rex::sat_sub(i * system_page_size_ + system_page_size_ - 1, host_address_offset()) >> page_size_shift_),
+            uint32_t(page_table_.size() - 1));
+        unprotect_page = false;
+        for (uint32_t g = guest_page_number; g <= r4_last && !unprotect_page; ++g) {
+          unprotect_page = ToPageAccess(page_table_[g].current_protect) == rex::memory::PageAccess::kReadWrite;
+        }
+#else
+        if (ToPageAccess(page_table_[guest_page_number].current_protect) !=
+            rex::memory::PageAccess::kReadWrite) {
+          unprotect_page = false;
+        }
+#endif
+\'\'\'
+# 7d. Sound: after a gap wait for a few frames instead of playing them one by one, and log the gaps.
+GAP_ANCHOR = \'\'\'    if (driver->frames_queued_.empty()) {
+      if (sdl_callback_count < 10) {
+\'\'\'
+GAP_NEW = \'\'\'#if REX_PLATFORM_IOS
+    static bool r4_started = false, r4_refill = false;
+    static uint32_t r4_gaps = 0, r4_silent = 0, r4_waited = 0;
+    static size_t r4_lowest = SIZE_MAX;
+    static auto r4_since = std::chrono::steady_clock::now();
+    const size_t r4_queued = driver->frames_queued_.size();
+    r4_started |= r4_queued != 0;
+    if (r4_started) {
+      r4_lowest = std::min(r4_lowest, r4_queued);
+      if (!r4_queued && !r4_refill) {
+        r4_refill = true;
+        r4_waited = 0;
+        ++r4_gaps;
+      }
+      if (r4_refill && (r4_queued >= 6 || (r4_queued && ++r4_waited > 12))) {
+        r4_refill = false;
+      }
+      r4_silent += r4_refill ? 1 : 0;
+      const auto now = std::chrono::steady_clock::now();
+      if (now - r4_since >= std::chrono::seconds(5)) {
+        REXAPU_INFO("[R4-AUDIO] 5 s: {} gaps, {} ms of silence, fewest frames waiting {}", r4_gaps, r4_silent * 16 / 3,
+                    r4_lowest);
+        r4_since = now;
+        r4_gaps = r4_silent = 0;
+        r4_lowest = SIZE_MAX;
+      }
+    }
+    if (driver->frames_queued_.empty() || r4_refill) {
+#else
+    if (driver->frames_queued_.empty()) {
+#endif
+      if (sdl_callback_count < 10) {
+\'\'\'
+
+COUNT_ANCHOR = '''}  // namespace rex::graphics
+
+#ifdef _WIN32
+'''
+COUNT_NEW = '''}  // namespace rex::graphics
+
+#ifdef __APPLE__
+extern "C" __attribute__((visibility("default"), used)) uint64_t fnc_gpu_swap_count() {
+  return rex::graphics::g_fnc_swaps.load(std::memory_order_relaxed);
+}
+#endif
+#ifdef _WIN32
+'''
+
+BLOCKS = [
+    ("src/system/xmemory.cpp", "watch a host page when any guest page in it is writable", WATCH_ANCHOR, WATCH_NEW),
+    ("src/system/xmemory.cpp", "unprotect a host page when any guest page in it is writable", UNWATCH_ANCHOR, UNWATCH_NEW),
+    ("src/graphics/fnc_swap_counter.cpp", "the frame count for the FPS label", COUNT_ANCHOR, COUNT_NEW),
+    ("src/audio/sdl/sdl_audio_driver.cpp", "includes", "#include <array>\\n", "#include <array>\\n#include <chrono>\\n#include <cstdint>\\n"),
+    ("src/audio/sdl/sdl_audio_driver.cpp", "refill after a gap", GAP_ANCHOR, GAP_NEW),
+"""))
+
+# 7e. The FPS label was a fixed text ("60.0 FPS"): count the game's own frames. The Metal capture button goes.
+edit("ios/src/touch_controls.mm",
+     ("""CGRectMake(20, 15, 130, 28)];""", """CGRectMake(CGRectGetMidX(g_overlay_container.bounds) - 45, CGRectGetHeight(g_overlay_container.bounds) - 36, 90, 26)];
+    g_fps_label.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;"""),
+     ("""    g_fps_label.text = @"60.0 FPS";
+    [g_overlay_container addSubview:g_fps_label];
+""", """    g_fps_label.text = @"– FPS";
+    [g_overlay_container addSubview:g_fps_label];
+    using SwapCount = uint64_t (*)();
+    __block SwapCount count = nullptr;
+    __block uint64_t last = 0;
+    __block CFTimeInterval since = CACurrentMediaTime();
+    [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer*) {
+      if (!count) {
+        count = reinterpret_cast<SwapCount>(dlsym(RTLD_DEFAULT, "fnc_gpu_swap_count"));
+        if (!count) {
+          NSString* path = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"librexgpu-xenos.dylib"];
+          if (void* library = dlopen(path.fileSystemRepresentation, RTLD_LAZY | RTLD_NOLOAD)) {
+            count = reinterpret_cast<SwapCount>(dlsym(library, "fnc_gpu_swap_count"));
+          }
+        }
+        if (!count) return;
+        last = count();
+        since = CACurrentMediaTime();
+        return;
+      }
+      const uint64_t now = count();
+      const CFTimeInterval at = CACurrentMediaTime();
+      g_fps_label.text = [NSString stringWithFormat:@"%.0f FPS", double(now - last) / MAX(at - since, 0.001)];
+      last = now;
+      since = at;
+    }];
+"""))
+p = base / "ios/src/touch_controls.mm"; t = p.read_text(encoding="utf-8")
+p.write_text("#include <dlfcn.h>\n#import <QuartzCore/QuartzCore.h>\n" + t, encoding="utf-8")
+edit("ios/src/ios_main.mm", ("    fnc::touch::InstallFpsCounter();", "    if ([touchSettings[@\"show_fps\"] boolValue]) fnc::touch::InstallFpsCounter();"),
+     ("      dispatch_async(dispatch_get_main_queue(), ^{ fnc::gpu_capture::InstallButton(); });", "      // the Metal capture button is left out"))
+
+# 7f. Launcher: settings that do nothing or are Champion's go; both logs are exported; Thai.
+p = base / "ios/src/launcher.mm"; s = p.read_text(encoding="utf-8")
+for key in ("native_renderer", "no_vulkan", "low_latency_audio"):
+    s, n = re.subn(r'           \{@"' + key + r'", OptionType::kSwitch, @"[^"]*",\n            @"[^"]*",\n            @"(?:true|false)"\},\n', "", s)
+    if n != 1: sys.exit(f"launcher: {key} not found")
+p.write_text(s, encoding="utf-8")
+edit("ios/src/launcher.mm",
+     ('{"boot.txt", "fnc.log", "settings.json"}', '{"boot.txt", "fnc.log", "fnc.previous.log", "settings.json"}'),
+     ("  cell.accessoryView = nil;\n", "  cell.accessoryView = nil;\n  cell.imageView.image = nil;\n  cell.detailTextLabel.numberOfLines = 2;\n"),
+     ("    WriteSettings(documents, dict);\n  }\n\n  return dict;\n", """    WriteSettings(documents, dict);
+  }
+  if ([dict[@"settings_version"] intValue] < 11) {   // Round 4: performance cores on, the tested readback
+    dict[@"settings_version"] = @"11";
+    dict[@"pin_perf_cores"] = @"true";
+    dict[@"readback_resolve"] = @"smart";
+    dict[@"show_fps"] = @"true";
+    WriteSettings(documents, dict);
+  }
+
+  return dict;
+"""))
+table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
+unused = {en for en, _ in table}
+for f in ("ios/src/launcher.mm", "ios/src/save_manager.mm"):
+    p = base / f; s = p.read_text(encoding="utf-8")
+    for en, th in table:
+        a, b = f'@"{en}"', '@"' + th.replace('"', '\\"') + '"'
+        if a in s: s = s.replace(a, b); unused.discard(en)
+    p.write_text(s, encoding="utf-8")
+if unused: sys.exit(f"thai.tsv: not in the app: {sorted(unused)}")
 
 # 8. Own icon.
 icon = Image.open(here / "icon-1024.png").convert("RGB")

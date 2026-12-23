@@ -1,0 +1,120 @@
+Game	เกม
+Extras	เสริม
+Graphics	ภาพ
+Controls	ปุ่ม
+Audio	เสียง
+Advanced	ขั้นสูง
+GAME SOURCE	ไฟล์เกม
+Detected Xbox 360 Fight Night Round 4 disc image or extracted folder.	วางไฟล์ .iso ในโฟลเดอร์ของแอป (แอปไฟล์) แล้วแอปจะเจอเอง
+Selected Game Disc / Folder	เกมที่เลือก
+Title ID: 45410894 (Region-Free / Europe)	Title ID: 45410894
+Choose ISO Image...	เลือกไฟล์ ISO...
+Select a retail Fight Night Round 4 .iso file from Documents or external storage.	เลือกไฟล์ .iso ของ Fight Night Round 4 จากในเครื่องหรือไดรฟ์ภายนอก
+Choose Extracted Folder...	เลือกโฟลเดอร์ที่แตกแล้ว...
+Select an extracted game directory containing default.xex and databigs/.	โฟลเดอร์เกมที่มี default.xex และ databigs อยู่ข้างใน
+SAVES & CAREER PROGRESS	เซฟเกม
+Manage Champion Mode, Legacy Career, and Created Fighters.	สำรองเซฟไว้ก่อนอัปเดตแอปทุกครั้ง
+Save Manager...	จัดการเซฟ...
+Backup, restore, or export your Fight Night Round 4 careers and boxer profiles (.zip / iCloud).	สำรองเซฟโหมดอาชีพและนักมวยที่สร้างไว้
+CONTENT & DLC	DLC
+Install additional legal Xbox 360 STFS DLC packages.	ใช้ DLC ที่ดัมป์จากเครื่องของคุณเอง
+Install Xbox 360 DLC...	ติดตั้ง DLC...
+Unzip your DLC, then put the files in the DLC folder of this app (Files app). They install at the next start.	แตก ZIP แล้ววางไฟล์ในโฟลเดอร์ DLC ของแอป (แอปไฟล์) เกมจะติดตั้งให้ตอนเปิดครั้งถัดไป
+RENDERER	การวาดภาพ
+Compile pipelines in the background	เตรียมเอฟเฟกต์ภาพเบื้องหลัง
+Disabled ensures one-shot render-to-texture passes (such as the ring floor canvas) draw synchronously.	เปิดแล้วกระตุกน้อยลงตอนเจอฉากใหม่ แต่บางส่วนของภาพอาจหายไปชั่วครู่
+DISPLAY	จอภาพ
+Screen shape	สัดส่วนจอ
+Fit this screen adapts to 19.5:9 on iPhone and 4:3 on iPad. 16:9 displays authentic console letterboxing.	เต็มจอ หรือ 16:9 แบบเครื่อง Xbox (มีขอบดำด้านข้าง)
+Fit this screen	เต็มจอ
+16:9 (Console)	16:9 (แบบ Xbox)
+4:3 (iPad Native)	4:3 (iPad)
+Render resolution	ความละเอียดภาพ
+1x is Xbox 360's native 720p. 1.5x (1080p) and 2x (1440p) give razor-sharp rendering on Retina displays.	1x คือ 720p เท่าเครื่อง Xbox ลดลงจะลื่นและเย็นขึ้น เพิ่มขึ้นจะคมแต่ช้าลง
+0.75x (540p Battery Saver)	0.75x (540p ประหยัดแบต)
+1x (720p Console Default)	1x (720p ค่าเริ่มต้น)
+1.5x (1080p Enhanced)	1.5x (1080p)
+2x (1440p Ultra)	2x (1440p)
+Frame rate cap	เพดานเฟรมเรต
+60 FPS is default recompiled speed. 30 FPS matches original console. 120 FPS unlocks Apple ProMotion.	เป็นเพดานสูงสุด ไม่ใช่ค่าที่รับประกัน ถ้าเครื่องวาดไม่ทันจะต่ำกว่านี้ แนะนำ 60
+30 FPS (Console Original)	30 FPS
+40 FPS (Handheld)	40 FPS
+60 FPS (Smooth Default)	60 FPS (ค่าเริ่มต้น)
+120 FPS (ProMotion)	120 FPS (จอ 120 Hz)
+Show FPS counter	แสดง FPS
+Displays real-time presented frame rate and frame time in the top-left corner.	แสดงจำนวนเฟรมที่เกมวาดได้จริงต่อวินาที
+BOXER & RING FIXES	แก้ภาพนักมวยและเวที
+Clear memory page state	ล้างสถานะหน่วยความจำภาพ
+Disabled prevents wiping GPU-resolved render targets with stale CPU memory.	ปกติให้ปิดไว้
+Render target path (Vulkan)	วิธีวาดภาพ
+FBO uses host framebuffers (fastest & most stable on iOS). FSI uses Fragment Shader Interlock.	FBO เร็วและนิ่งที่สุดบน iPhone
+FBO (Host Framebuffers - Recommended)	FBO (แนะนำ)
+FSI (Fragment Shader Interlock - Native A19)	FSI (ทดลอง)
+Texture cache limit (Memory)	แรมสำหรับภาพพื้นผิว
+Limits texture cache footprint to 512/1024 MB to prevent iOS Jetsam memory kills on ring load.	มากไปแอปอาจเด้งเพราะแรมเต็ม
+512 MB Soft / 1024 MB Hard (Recommended)	512 MB (แนะนำ)
+384 MB Soft / 768 MB Hard (Low-RAM)	384 MB (เครื่องแรมน้อย)
+1024 MB Soft / 2048 MB Hard	1024 MB
+Readback resolve (GPU-to-CPU Sync)	การส่งภาพกลับให้เกม
+Smart keeps ring-floor and boxer texture resolves immediate, delaying other stable recurring targets.	Smart เหมาะที่สุด ใช้ค่าอื่นเฉพาะตอนทดสอบ
+Smart (Accurate and responsive)	Smart (แนะนำ)
+Fast (One frame delayed)	Fast (ช้าไปหนึ่งเฟรม)
+Full (Immediate, slower)	Full (แม่นสุดแต่ช้ามาก)
+Off (Disabled)	ปิด
+ON-SCREEN TOUCH	ปุ่มบนจอ
+Touch Controls	แสดงปุ่มบนจอ
+Displays on-screen boxing controls. Automatically hides when an Xbox, PlayStation, or MFi controller connects.	ซ่อนเองเมื่อต่อจอย
+Touch Boxing Style	รูปแบบการออกหมัด
+Button layouts send A/B/X/Y to the game. Select button punching in Fight Night's own controller settings.	ถ้าเลือกแบบปุ่ม ให้ตั้งการชกด้วยปุ่มในเมนูของเกมด้วย
+Full Spectrum Punch Control (Flick Pad)	ปัดออกหมัด
+Button Punching + Movement Stick	ปุ่มออกหมัด + สติ๊กเดิน
+Buttons Only (Config 5 Style)	ปุ่มล้วน
+Straight / Jab Stick Calibration Fix	ช่วยให้ออกหมัดตรงง่ายขึ้น
+Enforces a cardinal vertical deadzone corridor so forward flicks reliably register as Jab/Straight punches.	ปัดขึ้นตรงๆ จะเป็นหมัดแย็บหรือหมัดตรงแน่นอนขึ้น
+Move & Resize Touch Controls...	ย้ายและย่อขยายปุ่ม...
+Open the interactive on-screen touch layout editor.	เปิดหน้าแก้ผังปุ่ม
+Haptics / Punch Rumble	สั่นเมื่อโดนหมัด
+CoreHaptics physical feedback when landing punches, blocking, or taking heavy knockdowns.	เครื่องสั่นตอนชก การ์ด และโดนน็อก
+AUDIO	เสียง
+Prevent XMA Starve Resets	กันเสียงหายกลางเกม
+Prevents audio channel reset freezes during rapid punch exchanges (--ios_xma_starve_reset=false).	ปกติให้เปิดไว้
+ADVANCED MEMORY & PERFORMANCE	ประสิทธิภาพ
+Texture Cache Limit	แรมสำหรับภาพพื้นผิว
+Restricts texture pool footprint to stay safely below iOS jetsam limits.	มากไปแอปอาจเด้งเพราะแรมเต็ม
+Recommended (512 / 1024 MB)	512 MB (แนะนำ)
+Power User (1024 / 2048 MB)	1024 MB
+Low-RAM (384 / 768 MB)	384 MB (เครื่องแรมน้อย)
+Maximum (2048 / 3072 MB)	2048 MB
+Pin Guest Threads to Performance Cores	ใช้คอร์แรงกับเกม
+Prevents iOS from scheduling critical guest worker threads onto slow efficiency cores (--ios_utility_qos_guest=false).	ควรเปิดไว้ ถ้าปิดเกมจะช้าลงและเสียงสะดุดง่ายขึ้น
+DIAGNOSTICS & LOGS	บันทึกปัญหา
+Log Level	ความละเอียดของ log
+Logging verbosity written to Documents/logs/fnc.log.	ใช้ค่าปกติเวลาส่งให้ตรวจ
+Info (Default)	ปกติ
+Error Only	เฉพาะข้อผิดพลาด
+Debug (Verbose)	ละเอียดมาก
+Export Logs (.zip)...	ส่งออก log...
+Packages boot.txt, fnc.log, settings.json, and breadcrumb crash dumps into a sharable .zip archive.	รวม log รอบล่าสุดและรอบก่อนหน้าไว้ส่งต่อ
+Reset	คืนค่า
+Play	เล่น
+Reset Settings	คืนค่าเริ่มต้น
+Reset all Fight Night Round 4 settings to optimal defaults?	ล้างการตั้งค่าทั้งหมดกลับเป็นค่าเริ่มต้นไหม
+Cancel	ยกเลิก
+No Game Source Selected	ยังไม่ได้เลือกไฟล์เกม
+Please choose a retail Fight Night Round 4 .iso image or extracted game folder containing default.xex and databigs/.	เลือกไฟล์ .iso ของ Fight Night Round 4 หรือโฟลเดอร์เกมที่แตกแล้วก่อน
+OK	ตกลง
+Selected: %s\nTitle ID: 45410894	เลือกแล้ว: %s\nTitle ID: 45410894
+No Game Source Selected (Tap 'Choose ISO...' or place files in Documents)	ยังไม่เจอไฟล์เกม แตะ "เลือกไฟล์ ISO" หรือวางไฟล์ในโฟลเดอร์ของแอป
+Select Game Source	เลือกเกม
+Detected Xbox 360 Fight Night Round 4 disc images or folders:	ไฟล์เกมที่เจอในเครื่อง
+No game disc images or extracted folders found in Documents.\n	ไม่เจอไฟล์เกมในโฟลเดอร์ของแอป\n
+Use 'Choose ISO Image...' below or copy your retail game to Documents.	ใช้ "เลือกไฟล์ ISO" หรือก๊อปไฟล์มาวางในโฟลเดอร์ของแอป
+No Logs	ยังไม่มี log
+No log or diagnostic files found yet.	เปิดเกมหนึ่งครั้งก่อน แล้วค่อยส่งออก
+Saves & DLC	เซฟและ DLC
+Fight Night Round 4 Career & Legacy Saves\nAll saves are stored in Documents/rex_data/content/45410894/\nAutomated cloud and local backups active.	เซฟของ Fight Night Round 4\nเก็บอยู่ที่ rex_data/content/45410894/ ในโฟลเดอร์ของแอป
+Backup Career & Legacy Saves	สำรองเซฟ
+Install Xbox 360 DLC Package...	ติดตั้ง DLC...
+Backup Complete	สำรองเสร็จแล้ว
+Successfully backed up %d save files to Documents/SaveBackups/45410894/	สำรองเซฟ %d ไฟล์ไว้ที่ SaveBackups/45410894/
+Install STFS DLC	ติดตั้ง DLC
