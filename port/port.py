@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.9.1")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.9.2")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -728,6 +728,25 @@ edit("ios/src/touch_controls.mm",
   // boxer kept blocking or leaning and no punch came out.
   if (axis == kFNCAxisTriggerLeft || axis == kFNCAxisTriggerRight) value = Sint16(int(value) * 2 - (value == 32767 ? 32767 : 32768));
   if (g_virtual_pad && axis >= 0 && axis < 6) {
+    // Blocking in Round 4 is RT with the right stick held up (head) or down (body), and the thumb that holds RT is the one for
+    // that stick. RT alone blocks high, with the move stick pulled down it blocks low; the stick itself still decides when it is used.
+    static bool blocking = false;
+    const bool held = g_axis_now[kFNCAxisTriggerRight] > 8000;
+    if (held || blocking) {
+      int x = g_axis_now[kFNCAxisRightX], y = g_axis_now[kFNCAxisRightY];
+      if (held && std::abs(x) < 8000 && std::abs(y) < 8000) {
+        const int lx = g_axis_now[kFNCAxisLeftX], ly = g_axis_now[kFNCAxisLeftY];
+        x = 0;
+        y = ly > 20000 && ly > std::abs(lx) * 3 / 2 ? 32767 : -32767;
+      }
+      if (!held) x = y = g_axis_now[kFNCAxisRightX] = g_axis_now[kFNCAxisRightY] = 0;   // before RT goes up, or it would be a punch
+      const bool pressing = held && !blocking;
+      if (pressing) SDL_SetJoystickVirtualAxis(g_virtual_pad, kFNCAxisTriggerRight, 32767);
+      SDL_SetJoystickVirtualAxis(g_virtual_pad, kFNCAxisRightX, Sint16(x));
+      SDL_SetJoystickVirtualAxis(g_virtual_pad, kFNCAxisRightY, Sint16(y));
+      blocking = held;
+      if (axis == kFNCAxisRightX || axis == kFNCAxisRightY) return;
+    }
 """),
      ("""  if (g_virtual_pad && button >= 0) {
     SDL_SetJoystickVirtualButton(g_virtual_pad, button, pressed);
@@ -862,12 +881,12 @@ static void FNC_SendDirection(int button, bool pressed) {
 '''),
      ("  BOOL _wasAtRim;\n}", "  BOOL _wasAtRim;\n  BOOL _punched;\n}"),
      ("- (void)resetStick {\n  _activeTouch = nil;\n  _wasAtRim = NO;\n  FNC_SendAxis(_axisX, 0);\n  FNC_SendAxis(_axisY, 0);\n",
-      "- (void)resetStick {\n  _activeTouch = nil;\n  _wasAtRim = NO;\n  _punched = NO;\n  if (!(_isFspcPunchStick && g_straight_calibration)) {   // a punch under way ends by itself\n    FNC_SendAxis(_axisX, 0);\n    FNC_SendAxis(_axisY, 0);\n  }\n"),
+      "- (void)resetStick {\n  _activeTouch = nil;\n  _wasAtRim = NO;\n  _punched = NO;\n  if (!(_isFspcPunchStick && g_straight_calibration && g_axis_now[kFNCAxisTriggerRight] <= 8000)) {   // a punch under way ends by itself\n    FNC_SendAxis(_axisX, 0);\n    FNC_SendAxis(_axisY, 0);\n  }\n"),
 )
 p = base / "ios/src/touch_controls.mm"; t = p.read_text(encoding="utf-8")
 a = t.index("  // Fight Night Round 4 Full Spectrum Punch Control (FSPC) Tuning\n")
 b = t.index("  FNC_SendAxis(_axisX, (Sint16)std::round(normX * 32767.0f));\n", a)
-t = t[:a] + '''  if (_isFspcPunchStick && g_straight_calibration) {
+t = t[:a] + '''  if (_isFspcPunchStick && g_straight_calibration && g_axis_now[kFNCAxisTriggerRight] <= 8000) {
     if (rawMag < 0.30f) _punched = NO;
     if (_punched || rawMag < 0.50f) return;
     _punched = YES;
@@ -922,7 +941,8 @@ p = base / "ios/src/touch_controls.mm"; t = p.read_text(encoding="utf-8")
 if "#include <algorithm>" not in t: p.write_text("#include <algorithm>\n" + t, encoding="utf-8")
 # 7m. The scene itself below 720p (port/patch_ios_r4_scene_scale.py).
 shutil.copy(here / "patch_ios_r4_scene_scale.py", base / "tools/ios/patch_ios_r4_scene_scale.py")
-edit("tools/ios/prepare_sdk.py", ('    "patch_ios_capture_trace",\n', '    "patch_ios_capture_trace",\n    "patch_ios_r4_scene_scale",\n'))
+shutil.copy(here / "patch_ios_r4_stereo.py", base / "tools/ios/patch_ios_r4_stereo.py")
+edit("tools/ios/prepare_sdk.py", ('    "patch_ios_capture_trace",\n', '    "patch_ios_capture_trace",\n    "patch_ios_r4_scene_scale",\n    "patch_ios_r4_stereo",\n'))
 edit("ios/src/launcher.mm",
      ("""           {@"output_size", OptionType::kChoice,""", """           {@"scene_size", OptionType::kChoice, @"ความละเอียดที่เกมวาดจริง",
             @"ลดเฉพาะฉาก 3 มิติ ตัวหนังสือกับเมนูยังคมเท่าเดิม ยิ่งต่ำการ์ดจอยิ่งทำงานน้อยลง",
