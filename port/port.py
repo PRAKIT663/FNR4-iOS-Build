@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.5.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.5.1")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -183,7 +183,7 @@ GAP_ANCHOR = \'\'\'    if (driver->frames_queued_.empty()) {
 \'\'\'
 GAP_NEW = \'\'\'#if REX_PLATFORM_IOS
     {
-      // The sound thread was late in fights: 5 ms holes at the edges of the device's 1024-sample buffers, hundreds a minute.
+      // The sound thread was late in fights: 5 ms holes at the edges of the device's 1024-sample buffers, hundreds a minute (see PACE_NEW).
       static thread_local bool r4_realtime = false;
       if (!r4_realtime) {
         r4_realtime = true;
@@ -191,7 +191,7 @@ GAP_NEW = \'\'\'#if REX_PLATFORM_IOS
         mach_timebase_info(&tb);
         const auto ticks = [&](double ns) { return uint32_t(ns * tb.denom / tb.numer); };
         thread_time_constraint_policy_data_t policy;
-        policy.period = ticks(42e6);
+        policy.period = ticks(21e6);
         policy.computation = ticks(3e6);
         policy.constraint = ticks(10e6);
         policy.preemptible = 1;
@@ -227,8 +227,8 @@ GAP_NEW = \'\'\'#if REX_PLATFORM_IOS
       r4_silent += r4_refill ? 1 : 0;
       const auto now = std::chrono::steady_clock::now();
       if (now - r4_since >= std::chrono::seconds(5)) {
-        REXAPU_INFO("[R4-AUDIO] 5 s: {} gaps, {} ms of silence, fewest frames waiting {}, longest wait between requests {:.0f} ms", r4_gaps,
-                    r4_silent * 16 / 3, r4_lowest, r4_late);
+        REXAPU_INFO("[R4-AUDIO] 5 s: {} gaps, {} ms of silence, fewest frames waiting {}, longest wait between requests {:.0f} ms, empty frames from the game {}", r4_gaps,
+                    r4_silent * 16 / 3, r4_lowest, r4_late, r4_empty_frames.exchange(0));
         r4_late = 0;
         r4_since = now;
         r4_gaps = r4_silent = 0;
@@ -241,6 +241,35 @@ GAP_NEW = \'\'\'#if REX_PLATFORM_IOS
 #endif
       if (sdl_callback_count < 10) {
 \'\'\'
+
+# The device takes 1024 samples at a time, so four 256-sample callbacks went to the game back to back every 21 ms. The console asks for one
+# every 5.33 ms; a mix with many voices was not ready for the next one and an empty frame went out: 5 ms holes on a 1024-sample grid, 5 % of
+# the time, which also slows the sound. At least 4.6 ms between two callbacks now (faster than real time, so the queue still fills).
+PACE_ANCHOR = '''        SCOPE_profile_cpu_i("apu", "rex::audio::AudioSystem->client_callback");
+'''
+PACE_NEW = '''#if REX_PLATFORM_IOS
+        {
+          static auto r4_due = std::chrono::steady_clock::now();
+          const auto now = std::chrono::steady_clock::now();
+          r4_due = std::max(r4_due + std::chrono::microseconds(4600), now - std::chrono::microseconds(1500));
+          if (now < r4_due) std::this_thread::sleep_until(r4_due);
+        }
+#endif
+        SCOPE_profile_cpu_i("apu", "rex::audio::AudioSystem->client_callback");
+'''
+EMPTY_ANCHOR = '''  std::memcpy(output_frame, input_frame, frame_samples_ * sizeof(float));
+'''
+EMPTY_NEW = '''  std::memcpy(output_frame, input_frame, frame_samples_ * sizeof(float));
+  {
+    // An all-zero frame right after a sounding one: a hole in the game's own mix.
+    static bool r4_sounded = false;
+    bool sounds = false;
+    const uint32_t* words = reinterpret_cast<const uint32_t*>(output_frame);
+    for (uint32_t i = 0; i < frame_samples_ && !sounds; ++i) sounds = (words[i] & 0xFFFFFF7Fu) != 0;
+    if (!sounds && r4_sounded) r4_empty_frames.fetch_add(1, std::memory_order_relaxed);
+    r4_sounded = sounds;
+  }
+'''
 
 COUNT_ANCHOR = '''}  // namespace rex::graphics
 
@@ -260,10 +289,12 @@ BLOCKS = [
     ("src/system/xmemory.cpp", "watch a host page when any guest page in it is writable", WATCH_ANCHOR, WATCH_NEW),
     ("src/system/xmemory.cpp", "unprotect a host page when any guest page in it is writable", UNWATCH_ANCHOR, UNWATCH_NEW),
     ("src/graphics/fnc_swap_counter.cpp", "the frame count for the FPS label", COUNT_ANCHOR, COUNT_NEW),
-    ("src/audio/sdl/sdl_audio_driver.cpp", "includes", "#include <array>\\n", "#include <array>\\n#if defined(__APPLE__)\\n#include <mach/mach.h>\\n#include <mach/mach_time.h>\\n#include <pthread.h>\\n#endif\\n#include <chrono>\\n#include <cstdint>\\n"),
+    ("src/audio/sdl/sdl_audio_driver.cpp", "includes", "#include <array>\\n", "#include <array>\\n#if defined(__APPLE__)\\n#include <mach/mach.h>\\n#include <mach/mach_time.h>\\n#include <pthread.h>\\n#endif\\n#include <atomic>\\n#include <chrono>\\n#include <cstdint>\\n"),
     ("src/audio/sdl/sdl_audio_driver.cpp", "refill after a gap", GAP_ANCHOR, GAP_NEW),
-    ("src/audio/sdl/sdl_audio_driver.cpp", "device buffers of 2048 samples", '  SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");\\n',
-     '  SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");\\n#if REX_PLATFORM_IOS\\n  SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "2048");\\n#endif\\n'),
+    ("src/audio/audio_system.cpp", "pace the game's sound callback", PACE_ANCHOR, PACE_NEW),
+    ("src/audio/audio_system.cpp", "includes", "#include <rex/assert.h>\\n", "#include <chrono>\\n#include <thread>\\n\\n#include <rex/assert.h>\\n"),
+    ("src/audio/sdl/sdl_audio_driver.cpp", "count the game's empty frames", EMPTY_ANCHOR, EMPTY_NEW),
+    ("src/audio/sdl/sdl_audio_driver.cpp", "the counter", "SDLAudioDriver::SDLAudioDriver(", "static std::atomic<uint32_t> r4_empty_frames{0};\\n\\nSDLAudioDriver::SDLAudioDriver("),
 """))
 
 # 7e. The FPS label was a fixed text ("60.0 FPS"): count the game's own frames. The Metal capture button goes.
@@ -509,7 +540,7 @@ edit("ios/src/ios_main.mm",
     }
     auto gameArgs = BuildGameArguments(docs, caches, gameSource);
 """),
-     ('"--audio_maxqframes=64"', '"--audio_maxqframes=48"'),   # the device holds 64 ms more now: the delay stays about the same
+     ('"--audio_maxqframes=64"', '"--audio_maxqframes=40"'),   # 0.2 s ahead instead of 0.34: punches sound closer to the picture
      ('      "--ios_log_movie_shader_disasm=true",\n      "--ios_texture_stats=true",\n', '      "--ios_log_movie_shader_disasm=false",\n      "--ios_texture_stats=false",\n'))
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
