@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.8.1")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.9.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -915,6 +915,20 @@ p = base / "ios/src/ios_main.mm"; t = p.read_text(encoding="utf-8")
 if "#include <fstream>" not in t: p.write_text("#include <fstream>\n" + t, encoding="utf-8")
 p = base / "ios/src/touch_controls.mm"; t = p.read_text(encoding="utf-8")
 if "#include <algorithm>" not in t: p.write_text("#include <algorithm>\n" + t, encoding="utf-8")
+# 7m. The scene itself below 720p (port/patch_ios_r4_scene_scale.py).
+shutil.copy(here / "patch_ios_r4_scene_scale.py", base / "tools/ios/patch_ios_r4_scene_scale.py")
+edit("tools/ios/prepare_sdk.py", ('    "patch_ios_capture_trace",\n', '    "patch_ios_capture_trace",\n    "patch_ios_r4_scene_scale",\n'))
+edit("ios/src/launcher.mm",
+     ("""           {@"output_size", OptionType::kChoice,""", """           {@"scene_size", OptionType::kChoice, @"ความละเอียดที่เกมวาดจริง",
+            @"ลดเฉพาะฉาก 3 มิติ ตัวหนังสือกับเมนูยังคมเท่าเดิม ยิ่งต่ำการ์ดจอยิ่งทำงานน้อยลง",
+            @"16",
+            {{@"720p (เท่าเครื่อง Xbox)", @"16"},
+             {@"540p", @"12"},
+             {@"450p", @"10"},
+             {@"360p (ลื่นสุด เบลอสุด)", @"8"}}},
+           {@"output_size", OptionType::kChoice,"""),
+     ("""    args.push_back(std::string("--ios_display_preset=")""", """    args.push_back(std::string("--r4_scene_sixteenths=") + (s[@"scene_size"] ?: @"16").UTF8String);
+    args.push_back(std::string("--ios_display_preset=")"""))
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
 for f in ("ios/src/launcher.mm", "ios/src/save_manager.mm"):
