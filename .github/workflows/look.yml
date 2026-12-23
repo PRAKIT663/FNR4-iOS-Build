@@ -1,5 +1,5 @@
 # Reads a few translated functions around a crash address. The excerpt is encrypted for the maintainer's key
-# (tools/look-cert.pem) before it is uploaded, and the artifact is deleted after a day. Addresses: tools/look.txt.
+# (tools/look-cert.pem) and printed as base64, so nobody else can read it. Addresses: tools/look.txt.
 name: Look at a crash
 on:
   workflow_dispatch:
@@ -64,5 +64,4 @@ jobs:
           python3 ../tools/look.py build/generated "$RUNNER_TEMP/look.txt" "$up" "$down" $addrs
           xz -9 "$RUNNER_TEMP/look.txt"
           openssl cms -encrypt -aes256 -binary -outform DER -in "$RUNNER_TEMP/look.txt.xz" -out "$RUNNER_TEMP/look.cms" ../tools/look-cert.pem
-      - uses: actions/upload-artifact@v4
-        with: {name: look, path: '${{ runner.temp }}/look.cms', retention-days: 1}
+          echo "LOOK BEGIN"; base64 -w 4000 "$RUNNER_TEMP/look.cms"; echo "LOOK END"
