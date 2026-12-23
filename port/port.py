@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.6.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.7.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -337,7 +337,7 @@ BLOCKS = [
     ("src/audio/sdl/sdl_audio_driver.cpp", "includes", "#include <array>\\n", "#include <array>\\n#if defined(__APPLE__)\\n#include <mach/mach.h>\\n#include <mach/mach_time.h>\\n#include <pthread.h>\\n#endif\\n#include <atomic>\\n#include <chrono>\\n#include <cstdint>\\n"),
     ("src/audio/sdl/sdl_audio_driver.cpp", "refill after a gap", GAP_ANCHOR, GAP_NEW),
     ("src/graphics/vulkan/command_processor.cpp", "picture settings", GRADE_CVAR_ANCHOR, GRADE_CVAR_NEW),
-    ("src/graphics/vulkan/command_processor.cpp", "math", "#include <array>\\n#include <cstdint>\\n", "#include <array>\\n#include <cmath>\\n#include <cstdint>\\n"),
+    ("src/graphics/vulkan/command_processor.cpp", "math", "#include <glslang/Public/ShaderLang.h>\\n", "#include <glslang/Public/ShaderLang.h>\\n#include <cmath>\\n"),
     ("src/graphics/vulkan/command_processor.cpp", "brightness, contrast and tone in the gamma table", GRADE_ANCHOR, GRADE_NEW),
     ("src/audio/audio_system.cpp", "pace the game's sound callback", PACE_ANCHOR, PACE_NEW),
     ("src/audio/audio_system.cpp", "includes", "#include <rex/assert.h>\\n", "#include <chrono>\\n#include <thread>\\n\\n#include <rex/assert.h>\\n"),
@@ -663,6 +663,114 @@ edit("ios/src/ios_main.mm", ("    auto gameArgs = BuildGameArguments(docs, cache
     if (![fnc::launcher::ReadSettings(docs)[@"output_size"] isEqualToString:@"retina"]) nfsmw::lifecycle::RegisterMetalPresetCallbacks();
     auto gameArgs = BuildGameArguments(docs, caches, gameSource);
 '''))
+# 7j. The game never moves more than 1/30 s per picture, so anything under 30 fps is slow motion. The 30 cap counted whole screen refreshes
+# from the last picture: one that was 1 ms late lost 17 ms for good (28 ms of work, yet 26 fps). A late picture is now made up for.
+edit("tools/ios/patch_ios_fps_cap.py", ("  last_swap_vblank = nfsmw_vblank_seq.load(std::memory_order_acquire);\n  have_last = true;\n", '''  const uint32_t now = nfsmw_vblank_seq.load(std::memory_order_acquire);
+  const uint32_t due = last_swap_vblank + vblanks;
+  const bool late = vblanks > 1 && have_last && int32_t(now - due) > 0 && now - due <= vblanks;
+  last_swap_vblank = late ? due : now;
+  have_last = true;
+'''))
+
+# 7k. Punches. Round 4 wants whole movements of the stick (hook: side, then up; uppercut: down, side, up; straights: diagonally up) and
+# knows no button punches without its update; the pad was tuned for Champion, where one flick is enough, and turned "up" into nothing.
+# A flick now plays the whole movement, and so do the buttons of the button styles.
+edit("ios/src/touch_controls.mm",
+     ("  if (g_virtual_pad && axis >= 0 && axis < 6) {\n", "  if (axis >= 0 && axis < 6) g_axis_now[axis] = value;\n  if (g_virtual_pad && axis >= 0 && axis < 6) {\n"),
+     ("static unsigned g_move_buttons = 0;\n", "static unsigned g_move_buttons = 0;\nstatic Sint16 g_axis_now[6] = {};\n"),
+     ("static void FNC_SendDirection(int button, bool pressed) {\n", '''enum R4Punch : int { kPunchNone = -1, kLeftStraight, kRightStraight, kLeftHook, kRightHook, kLeftUppercut, kRightUppercut };
+
+// Plays one punch on the right stick; each position is held for two of the game's pictures.
+static void R4_Punch(int punch) {
+  static unsigned turn = 0;
+  static CFTimeInterval busy_until = 0;
+  if (punch < 0) return;
+  const unsigned mine = ++turn;
+  const int side = punch & 1 ? 1 : -1;
+  const float d = 0.7071f;
+  const bool body = g_axis_now[kFNCAxisTriggerLeft] > 8000;   // LT held: single flicks are body punches
+  struct Step { float x, y; int ms; };
+  std::vector<Step> steps;
+  if (CACurrentMediaTime() < busy_until) steps.push_back({0, 0, 40});
+  if (punch >= kLeftUppercut) {
+    steps.push_back({side * d, d, body ? 110 : 70});
+    if (!body) steps.push_back({float(side), 0, 70});
+  } else if (punch >= kLeftHook) {
+    steps.push_back({float(side), 0, body ? 110 : 70});
+  }
+  if (punch < kLeftHook || !body) steps.push_back({side * d, -d, 80});
+  steps.push_back({0, 0, 0});
+  int at = 0;
+  for (const Step& step : steps) {
+    const Step now = step;
+    void (^send)(void) = ^{
+      if (mine != turn) return;
+      FNC_SendAxis(kFNCAxisRightX, Sint16(now.x * 32767));
+      FNC_SendAxis(kFNCAxisRightY, Sint16(now.y * 32767));
+    };
+    if (at == 0) send();
+    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(at) * NSEC_PER_MSEC), dispatch_get_main_queue(), send);
+    at += step.ms;
+  }
+  busy_until = CACurrentMediaTime() + at / 1000.0;
+}
+
+// The four punch buttons, as in the game's own update: X and Y straights, A and B hooks, both of one side an uppercut.
+static void R4_PunchButton(int punch, bool pressed) {
+  static bool held[4] = {}, used[4] = {};
+  if (punch < 0 || punch > 3) return;
+  held[punch] = pressed;
+  if (!pressed) return;
+  used[punch] = false;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    if (used[punch]) return;
+    const int other = punch ^ 2;
+    const bool both = held[punch] && held[other];
+    used[punch] = true;
+    if (both) used[other] = true;
+    R4_Punch(both ? kLeftUppercut + (punch & 1) : punch);
+  });
+}
+
+static void FNC_SendDirection(int button, bool pressed) {
+'''),
+     ("@property(nonatomic, assign) BOOL digitalMovement;\n", "@property(nonatomic, assign) BOOL digitalMovement;\n@property(nonatomic, assign) int punch;   // R4Punch + 1, 0 for an ordinary button\n"),
+     ("  if (self.digitalMovement) {\n    FNC_SendDirection(_sdlButton, pressed);\n  }\n", "  if (self.digitalMovement) {\n    FNC_SendDirection(_sdlButton, pressed);\n  }\n  if (self.punch) R4_PunchButton(self.punch - 1, pressed);\n"),
+     ("    } else if (_sdlButton >= 0 && !self.digitalMovement) {\n      FNC_SendButton(_sdlButton, true);", "    } else if (_sdlButton >= 0 && !self.digitalMovement && !self.punch) {\n      FNC_SendButton(_sdlButton, true);"),
+     ('initWithTitle:@"X" subtitle:nil ', 'initWithTitle:@"X" subtitle:@" " '),
+     ('initWithTitle:@"Y" subtitle:nil ', 'initWithTitle:@"Y" subtitle:@" " '),
+     ('  _btnA.subtitleText = _menuNavigationMode ? @"OK" : nil;\n  _btnB.subtitleText = _menuNavigationMode ? @"BACK" : nil;\n',
+      '''  const BOOL punchButtons = g_boxing_style != 0 && !_menuNavigationMode;
+  _btnX.punch = punchButtons ? kLeftStraight + 1 : 0;
+  _btnY.punch = punchButtons ? kRightStraight + 1 : 0;
+  _btnA.punch = punchButtons ? kLeftHook + 1 : 0;
+  _btnB.punch = punchButtons ? kRightHook + 1 : 0;
+  _btnA.subtitleText = _menuNavigationMode ? @"OK" : punchButtons ? @"ฮุกซ้าย" : nil;
+  _btnB.subtitleText = _menuNavigationMode ? @"BACK" : punchButtons ? @"ฮุกขวา" : nil;
+  _btnX.subtitleText = punchButtons ? @"ตรงซ้าย" : nil;
+  _btnY.subtitleText = punchButtons ? @"ตรงขวา" : nil;
+  [_btnX setNeedsLayout];
+  [_btnY setNeedsLayout];
+'''),
+     ("  BOOL _wasAtRim;\n}", "  BOOL _wasAtRim;\n  BOOL _punched;\n}"),
+     ("- (void)resetStick {\n  _activeTouch = nil;\n  _wasAtRim = NO;\n  FNC_SendAxis(_axisX, 0);\n  FNC_SendAxis(_axisY, 0);\n",
+      "- (void)resetStick {\n  _activeTouch = nil;\n  _wasAtRim = NO;\n  _punched = NO;\n  if (!(_isFspcPunchStick && g_straight_calibration)) {   // a punch under way ends by itself\n    FNC_SendAxis(_axisX, 0);\n    FNC_SendAxis(_axisY, 0);\n  }\n"),
+)
+p = base / "ios/src/touch_controls.mm"; t = p.read_text(encoding="utf-8")
+a = t.index("  // Fight Night Round 4 Full Spectrum Punch Control (FSPC) Tuning\n")
+b = t.index("  FNC_SendAxis(_axisX, (Sint16)std::round(normX * 32767.0f));\n", a)
+t = t[:a] + '''  if (_isFspcPunchStick && g_straight_calibration) {
+    if (rawMag < 0.30f) _punched = NO;
+    if (_punched || rawMag < 0.50f) return;
+    _punched = YES;
+    const float fromTop = std::atan2(std::fabs(dirX), -dirY) * (180.0f / 3.14159265f);   // 0 up, 90 to the side, 180 down
+    R4_Punch((fromTop < 60.0f ? kLeftStraight : fromTop < 120.0f ? kLeftHook : kLeftUppercut) + (dirX > 0 ? 1 : 0));
+    return;
+  }
+
+''' + t[b:]
+if "#include <vector>" not in t: t = "#include <vector>\n" + t
+p.write_text(t, encoding="utf-8")
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
 for f in ("ios/src/launcher.mm", "ios/src/save_manager.mm"):

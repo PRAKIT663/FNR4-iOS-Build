@@ -63,12 +63,12 @@ ON-SCREEN TOUCH	ปุ่มบนจอ
 Touch Controls	แสดงปุ่มบนจอ
 Displays on-screen boxing controls. Automatically hides when an Xbox, PlayStation, or MFi controller connects.	ซ่อนเองเมื่อต่อจอย
 Touch Boxing Style	รูปแบบการออกหมัด
-Button layouts send A/B/X/Y to the game. Select button punching in Fight Night's own controller settings.	ถ้าเลือกแบบปุ่ม ให้ตั้งการชกด้วยปุ่มในเมนูของเกมด้วย
+Button layouts send A/B/X/Y to the game. Select button punching in Fight Night's own controller settings.	แบบปุ่มไม่ต้องตั้งอะไรในเกม แต่ในเมนูเกมต้องแตะ RING MODE ให้เป็น MENU NAV ก่อนถึงจะกด A และ B ได้
 Full Spectrum Punch Control (Flick Pad)	ปัดออกหมัด
 Button Punching + Movement Stick	ปุ่มออกหมัด + สติ๊กเดิน
 Buttons Only (Config 5 Style)	ปุ่มล้วน
-Straight / Jab Stick Calibration Fix	ช่วยให้ออกหมัดตรงง่ายขึ้น
-Enforces a cardinal vertical deadzone corridor so forward flicks reliably register as Jab/Straight punches.	ปัดขึ้นตรงๆ จะเป็นหมัดแย็บหรือหมัดตรงแน่นอนขึ้น
+Straight / Jab Stick Calibration Fix	ออกหมัดง่าย (ปัดครั้งเดียว)
+Enforces a cardinal vertical deadzone corridor so forward flicks reliably register as Jab/Straight punches.	ปัดเฉียงขึ้นเป็นหมัดตรง ปัดข้างเป็นฮุก ปัดเฉียงลงเป็นอัปเปอร์คัต ปล่อยแล้วปัดใหม่ทุกหมัด
 Move & Resize Touch Controls...	ย้ายและย่อขยายปุ่ม...
 Open the interactive on-screen touch layout editor.	เปิดหน้าแก้ผังปุ่ม
 Haptics / Punch Rumble	สั่นเมื่อโดนหมัด
