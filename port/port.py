@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.7.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.8.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -271,6 +271,36 @@ EMPTY_NEW = '''  std::memcpy(output_frame, input_frame, frame_samples_ * sizeof(
   }
 '''
 
+# After Control Center, a keyboard or a call the queue could stay stopped for good: SDL tried once, and only if it had seen the start.
+SDL_BACK_ANCHOR = '''static void InterruptionEnd(SDL_AudioDevice *device)
+{
+    if (device != NULL && device->hidden != NULL && device->hidden->audioQueue != NULL && device->hidden->interrupted && AudioQueueStart(device->hidden->audioQueue, NULL) == AVAudioSessionErrorCodeNone) {
+        device->hidden->interrupted = false;
+    }
+}
+'''
+SDL_BACK_NEW = '''static void InterruptionEndTry(SDL_AudioDevice *device, int left)
+{
+    if (device == NULL || device->hidden == NULL || device->hidden->audioQueue == NULL) {
+        return;
+    }
+    const BOOL active = [[AVAudioSession sharedInstance] setActive:YES error:nil];
+    const OSStatus started = AudioQueueStart(device->hidden->audioQueue, NULL);
+    if (active && started == 0) {
+        device->hidden->interrupted = false;
+    } else if (left > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+          InterruptionEndTry(device, left - 1);
+        });
+    }
+}
+
+static void InterruptionEnd(SDL_AudioDevice *device)
+{
+    InterruptionEndTry(device, 10);
+}
+'''
+
 GRADE_CVAR_ANCHOR = '''REXCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
 '''
 GRADE_CVAR_NEW = '''REXCVAR_DEFINE_DOUBLE(r4_gamma, 1.0, "Display", "Picture: exponent, below 1 is brighter");
@@ -339,6 +369,7 @@ BLOCKS = [
     ("src/graphics/vulkan/command_processor.cpp", "picture settings", GRADE_CVAR_ANCHOR, GRADE_CVAR_NEW),
     ("src/graphics/vulkan/command_processor.cpp", "math", "#include <glslang/Public/ShaderLang.h>\\n", "#include <glslang/Public/ShaderLang.h>\\n#include <cmath>\\n"),
     ("src/graphics/vulkan/command_processor.cpp", "brightness, contrast and tone in the gamma table", GRADE_ANCHOR, GRADE_NEW),
+    ("thirdparty/sdl3/src/audio/coreaudio/SDL_coreaudio.m", "bring the sound back after an interruption", SDL_BACK_ANCHOR, SDL_BACK_NEW),
     ("src/audio/audio_system.cpp", "pace the game's sound callback", PACE_ANCHOR, PACE_NEW),
     ("src/audio/audio_system.cpp", "includes", "#include <rex/assert.h>\\n", "#include <chrono>\\n#include <thread>\\n\\n#include <rex/assert.h>\\n"),
     ("src/audio/sdl/sdl_audio_driver.cpp", "count the game's empty frames", EMPTY_ANCHOR, EMPTY_NEW),
@@ -677,6 +708,61 @@ edit("tools/ios/patch_ios_fps_cap.py", ("  last_swap_vblank = nfsmw_vblank_seq.l
 # A flick now plays the whole movement, and so do the buttons of the button styles.
 edit("ios/src/touch_controls.mm",
      ("  if (g_virtual_pad && axis >= 0 && axis < 6) {\n", "  if (axis >= 0 && axis < 6) g_axis_now[axis] = value;\n  if (g_virtual_pad && axis >= 0 && axis < 6) {\n"),
+     ("""  if (g_virtual_pad && button >= 0) {
+    SDL_SetJoystickVirtualButton(g_virtual_pad, button, pressed);
+  }
+""", """  if (!g_virtual_pad || button < 0 || button >= 16) return;
+  // The game looks at the pad once per picture: a quick tap between two pictures was lost. A press lasts at least two of them.
+  static CFTimeInterval down_at[16] = {};
+  static unsigned press[16] = {};
+  if (pressed) {
+    ++press[button];
+    down_at[button] = CACurrentMediaTime();
+    SDL_SetJoystickVirtualButton(g_virtual_pad, button, true);
+    return;
+  }
+  const double left = down_at[button] + R4_HoldMs() / 1000.0 - CACurrentMediaTime();
+  if (left <= 0) {
+    SDL_SetJoystickVirtualButton(g_virtual_pad, button, false);
+    return;
+  }
+  const unsigned mine = press[button];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(left * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (mine == press[button]) SDL_SetJoystickVirtualButton(g_virtual_pad, button, false);
+  });
+"""),
+     ("static inline void FNC_SendButton(int button, bool pressed) {\n", """// How long an input must last for the game to see it: a little over two of its pictures at the present frame rate.
+static int R4_HoldMs() {
+  static double fps = 30;
+  static bool started = false;
+  if (!started) {
+    started = true;
+    using SwapCount = uint64_t (*)();
+    __block SwapCount count = nullptr;
+    __block uint64_t last = 0;
+    __block CFTimeInterval since = CACurrentMediaTime();
+    [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer*) {
+      if (!count) {
+        NSString* path = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"librexgpu-xenos.dylib"];
+        if (void* library = dlopen(path.fileSystemRepresentation, RTLD_LAZY | RTLD_NOLOAD)) {
+          count = reinterpret_cast<SwapCount>(dlsym(library, "fnc_gpu_swap_count"));
+        }
+        if (count) last = count();
+        since = CACurrentMediaTime();
+        return;
+      }
+      const uint64_t now = count();
+      const CFTimeInterval at = CACurrentMediaTime();
+      if (at > since) fps = double(now - last) / (at - since);
+      last = now;
+      since = at;
+    }];
+  }
+  return int(std::clamp(2200.0 / std::max(fps, 1.0), 75.0, 220.0));
+}
+
+static inline void FNC_SendButton(int button, bool pressed) {
+"""),
      ("static unsigned g_move_buttons = 0;\n", "static unsigned g_move_buttons = 0;\nstatic Sint16 g_axis_now[6] = {};\n"),
      ("static void FNC_SendDirection(int button, bool pressed) {\n", '''enum R4Punch : int { kPunchNone = -1, kLeftStraight, kRightStraight, kLeftHook, kRightHook, kLeftUppercut, kRightUppercut };
 
@@ -691,14 +777,15 @@ static void R4_Punch(int punch) {
   const bool body = g_axis_now[kFNCAxisTriggerLeft] > 8000;   // LT held: single flicks are body punches
   struct Step { float x, y; int ms; };
   std::vector<Step> steps;
-  if (CACurrentMediaTime() < busy_until) steps.push_back({0, 0, 40});
+  const int hold = R4_HoldMs();
+  if (CACurrentMediaTime() < busy_until) steps.push_back({0, 0, hold / 2});
   if (punch >= kLeftUppercut) {
-    steps.push_back({side * d, d, body ? 110 : 70});
-    if (!body) steps.push_back({float(side), 0, 70});
+    steps.push_back({side * d, d, hold});
+    if (!body) steps.push_back({float(side), 0, hold});
   } else if (punch >= kLeftHook) {
-    steps.push_back({float(side), 0, body ? 110 : 70});
+    steps.push_back({float(side), 0, hold});
   }
-  if (punch < kLeftHook || !body) steps.push_back({side * d, -d, 80});
+  if (punch < kLeftHook || !body) steps.push_back({side * d, -d, hold});
   steps.push_back({0, 0, 0});
   int at = 0;
   for (const Step& step : steps) {
@@ -771,6 +858,47 @@ t = t[:a] + '''  if (_isFspcPunchStick && g_straight_calibration) {
 ''' + t[b:]
 if "#include <vector>" not in t: t = "#include <vector>\n" + t
 p.write_text(t, encoding="utf-8")
+# 7l. Black blocks in the ring walk: they stay in place on the screen and have the size of an EDRAM tile of a 480x270 picture (40x16),
+# so a part of that picture is lost between passes. Which optimisation loses it can only be seen on the phone: one switch to try them,
+# and extra_args.txt in the app's folder for any other setting, without a new build.
+edit("ios/src/launcher.mm", ('''           {@"clear_memory_page_state", OptionType::kSwitch,''', '''           {@"block_test", OptionType::kChoice, @"ทดสอบแก้ก้อนดำ",
+            @"ลองทีละแบบแล้วดูฉากเดินเข้าเวที ถ้าแบบไหนก้อนดำหายให้จำเลขไว้ แบบที่ไม่หายให้กลับเป็นปิด",
+            @"0",
+            {{@"ปิด", @"0"},
+             {@"แบบ 1", @"1"},
+             {@"แบบ 2", @"2"},
+             {@"แบบ 3", @"3"},
+             {@"แบบ 4", @"4"},
+             {@"แบบ 5", @"5"},
+             {@"แบบ 6", @"6"}}},
+           {@"clear_memory_page_state", OptionType::kSwitch,'''))
+edit("ios/src/ios_main.mm", ("  if (StabilityTrial(docs)) {\n    SetArgument(args, \"--ios_async_submits=false\");\n  }\n  return args;\n", '''  if (StabilityTrial(docs)) {
+    SetArgument(args, "--ios_async_submits=false");
+  }
+  switch ([fnc::launcher::ReadSettings(docs)[@"block_test"] intValue]) {
+    case 1: SetArgument(args, "--gpu_sin_msaa=false"); break;
+    case 2: SetArgument(args, "--fnc_rt_no_edram_wrap=false"); break;
+    case 3: SetArgument(args, "--direct_host_resolve=false"); break;
+    case 4: SetArgument(args, "--ios_async_occlusion=false"); break;
+    case 5: SetArgument(args, "--mrt_edram_used_range_clamp_to_min=false"); break;
+    case 6:
+      SetArgument(args, "--vulkan_adelantar_subidas=false");
+      SetArgument(args, "--ios_batch_uploads=false");
+      SetArgument(args, "--ios_async_upload_copies=false");
+      break;
+    default: break;
+  }
+  std::ifstream extra(docs / "extra_args.txt");
+  for (std::string line; std::getline(extra, line);) {
+    while (!line.empty() && (line.back() == '\\r' || line.back() == ' ')) line.pop_back();
+    if (line.rfind("--", 0) == 0) SetArgument(args, line);
+  }
+  return args;
+'''))
+p = base / "ios/src/ios_main.mm"; t = p.read_text(encoding="utf-8")
+if "#include <fstream>" not in t: p.write_text("#include <fstream>\n" + t, encoding="utf-8")
+p = base / "ios/src/touch_controls.mm"; t = p.read_text(encoding="utf-8")
+if "#include <algorithm>" not in t: p.write_text("#include <algorithm>\n" + t, encoding="utf-8")
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
 for f in ("ios/src/launcher.mm", "ios/src/save_manager.mm"):
