@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: fnr4-ipa
+  group: fnr4-ipa-${{ github.sha }}
   cancel-in-progress: true
 env:
   R4_PIN: c357221fc747c3241289d8eb43627bac64fa392b

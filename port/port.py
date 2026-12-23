@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.5.1")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.6.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -271,6 +271,51 @@ EMPTY_NEW = '''  std::memcpy(output_frame, input_frame, frame_samples_ * sizeof(
   }
 '''
 
+GRADE_CVAR_ANCHOR = '''REXCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
+'''
+GRADE_CVAR_NEW = '''REXCVAR_DEFINE_DOUBLE(r4_gamma, 1.0, "Display", "Picture: exponent, below 1 is brighter");
+REXCVAR_DEFINE_DOUBLE(r4_contrast, 1.0, "Display", "Picture: contrast");
+REXCVAR_DEFINE_DOUBLE(r4_red, 1.0, "Display", "Picture: red");
+REXCVAR_DEFINE_DOUBLE(r4_green, 1.0, "Display", "Picture: green");
+REXCVAR_DEFINE_DOUBLE(r4_blue, 1.0, "Display", "Picture: blue");
+
+REXCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
+'''
+# The brightness, contrast and tone go into the console's own gamma table, uploaded only when it changes: no cost per frame.
+GRADE_ANCHOR = '''                        gamma_ramp_size);
+          }
+'''
+GRADE_NEW = '''                        gamma_ramp_size);
+          }
+          {
+            const double gain[3] = {REXCVAR_GET(r4_red), REXCVAR_GET(r4_green), REXCVAR_GET(r4_blue)};
+            const double gamma = REXCVAR_GET(r4_gamma), contrast = REXCVAR_GET(r4_contrast);
+            if (gamma != 1.0 || contrast != 1.0 || gain[0] != 1.0 || gain[1] != 1.0 || gain[2] != 1.0) {
+              const auto grade = [&](double x, int channel) {
+                x = std::pow(std::clamp(x, 0.0, 1.0), gamma);
+                return std::clamp(((x - 0.5) * contrast + 0.5) * gain[channel], 0.0, 1.0);
+              };
+              if (use_pwl_gamma_ramp) {
+                constexpr double kOne = 65472.0;
+                auto* entries = reinterpret_cast<reg::DC_LUT_PWL_DATA*>(gamma_ramp_frame_upload);
+                for (int i = 0; i < 128 * 3; ++i) {
+                  const double from = grade(entries[i].base / kOne, i % 3) * kOne;
+                  const double to = grade((double(entries[i].base) + entries[i].delta) / kOne, i % 3) * kOne;
+                  entries[i].base = uint32_t(from);
+                  entries[i].delta = uint32_t(std::max(0.0, to - from));
+                }
+              } else {
+                auto* entries = reinterpret_cast<reg::DC_LUT_30_COLOR*>(gamma_ramp_frame_upload);
+                for (int i = 0; i < 256; ++i) {
+                  entries[i].color_10_red = uint32_t(grade(entries[i].color_10_red / 1023.0, 0) * 1023.0 + 0.5);
+                  entries[i].color_10_green = uint32_t(grade(entries[i].color_10_green / 1023.0, 1) * 1023.0 + 0.5);
+                  entries[i].color_10_blue = uint32_t(grade(entries[i].color_10_blue / 1023.0, 2) * 1023.0 + 0.5);
+                }
+              }
+            }
+          }
+'''
+
 COUNT_ANCHOR = '''}  // namespace rex::graphics
 
 #ifdef _WIN32
@@ -291,6 +336,9 @@ BLOCKS = [
     ("src/graphics/fnc_swap_counter.cpp", "the frame count for the FPS label", COUNT_ANCHOR, COUNT_NEW),
     ("src/audio/sdl/sdl_audio_driver.cpp", "includes", "#include <array>\\n", "#include <array>\\n#if defined(__APPLE__)\\n#include <mach/mach.h>\\n#include <mach/mach_time.h>\\n#include <pthread.h>\\n#endif\\n#include <atomic>\\n#include <chrono>\\n#include <cstdint>\\n"),
     ("src/audio/sdl/sdl_audio_driver.cpp", "refill after a gap", GAP_ANCHOR, GAP_NEW),
+    ("src/graphics/vulkan/command_processor.cpp", "picture settings", GRADE_CVAR_ANCHOR, GRADE_CVAR_NEW),
+    ("src/graphics/vulkan/command_processor.cpp", "math", "#include <array>\\n#include <cstdint>\\n", "#include <array>\\n#include <cmath>\\n#include <cstdint>\\n"),
+    ("src/graphics/vulkan/command_processor.cpp", "brightness, contrast and tone in the gamma table", GRADE_ANCHOR, GRADE_NEW),
     ("src/audio/audio_system.cpp", "pace the game's sound callback", PACE_ANCHOR, PACE_NEW),
     ("src/audio/audio_system.cpp", "includes", "#include <rex/assert.h>\\n", "#include <chrono>\\n#include <thread>\\n\\n#include <rex/assert.h>\\n"),
     ("src/audio/sdl/sdl_audio_driver.cpp", "count the game's empty frames", EMPTY_ANCHOR, EMPTY_NEW),
@@ -542,6 +590,79 @@ edit("ios/src/ios_main.mm",
 """),
      ('"--audio_maxqframes=64"', '"--audio_maxqframes=40"'),   # 0.2 s ahead instead of 0.34: punches sound closer to the picture
      ('      "--ios_log_movie_shader_disasm=true",\n      "--ios_texture_stats=true",\n', '      "--ios_log_movie_shader_disasm=false",\n      "--ios_texture_stats=false",\n'))
+# 7i. Picture settings: sharpening (AMD CAS and FSR 1 are in the SDK's sources, MIT, but compiled out), brightness, contrast, tone,
+# texture filtering and the size of the picture sent to the screen (lifecycle.mm had it, without a setting or its registration).
+edit("ios/CMakeLists.txt", ("set(REXGLUE_ENABLE_TRACY OFF CACHE", "add_compile_definitions(REX_HAS_FIDELITYFX_SDK=1)\nset(REXGLUE_ENABLE_TRACY OFF CACHE"))
+edit("ios/src/lifecycle.mm", ('  if (preset == "720p") target_h = 720;\n', '  if (preset == "480p") target_h = 480;\n  else if (preset == "540p") target_h = 540;\n  else if (preset == "720p") target_h = 720;\n'))
+edit("ios/src/launcher.mm",
+     ('''           {@"show_fps", OptionType::kSwitch,''', '''           {@"output_size", OptionType::kChoice, @"ขนาดภาพที่ส่งออกจอ",
+            @"ต่ำลงภาพเบลอขึ้นแต่เครื่องร้อนช้าลง เฟรมตอนชกอาจไม่ต่าง เพราะติดที่ซีพียู",
+            @"retina",
+            {{@"เต็มจอ (ค่าเริ่มต้น)", @"retina"},
+             {@"900p", @"900p"},
+             {@"720p", @"720p"},
+             {@"540p", @"540p"},
+             {@"480p", @"480p"}}},
+           {@"picture", OptionType::kChoice, @"ความคมของภาพ",
+            @"CAS เพิ่มความคม FSR ขยายภาพให้ขอบคมขึ้น ใช้แรงการ์ดจอเพิ่มเล็กน้อย",
+            @"bilinear",
+            {{@"ปกติ (ค่าเริ่มต้น)", @"bilinear"},
+             {@"คม (CAS)", @"cas"},
+             {@"คมมาก (CAS)", @"cas_max"},
+             {@"FSR", @"fsr"},
+             {@"FSR คมมาก", @"fsr_max"}}},
+           {@"brightness", OptionType::kChoice, @"ความสว่าง",
+            @"ไม่กินแรงเครื่องเพิ่ม",
+            @"1",
+            {{@"มืดมาก", @"1.3"},
+             {@"มืดลง", @"1.15"},
+             {@"ปกติ (ค่าเริ่มต้น)", @"1"},
+             {@"สว่างขึ้น", @"0.87"},
+             {@"สว่างมาก", @"0.76"}}},
+           {@"contrast", OptionType::kChoice, @"คอนทราสต์",
+            @"ไม่กินแรงเครื่องเพิ่ม",
+            @"1",
+            {{@"นุ่ม", @"0.9"},
+             {@"ปกติ (ค่าเริ่มต้น)", @"1"},
+             {@"เข้ม", @"1.1"},
+             {@"เข้มมาก", @"1.2"}}},
+           {@"tone", OptionType::kChoice, @"โทนสี",
+            @"ไม่กินแรงเครื่องเพิ่ม",
+            @"normal",
+            {{@"ปกติ (ค่าเริ่มต้น)", @"normal"},
+             {@"อุ่น", @"warm"},
+             {@"เย็น", @"cool"}}},
+           {@"aniso", OptionType::kChoice, @"ความคมของพื้นผิว",
+            @"พื้นเวทีและเชือกที่มองเฉียงๆ จะคมขึ้น",
+            @"3",
+            {{@"ปิด", @"0"},
+             {@"4x (ค่าเริ่มต้น)", @"3"},
+             {@"8x", @"4"},
+             {@"16x", @"5"}}},
+           {@"show_fps", OptionType::kSwitch,'''),
+     ("  // Clear memory page state\n", '''  // Picture
+  {
+    const std::string picture = (s[@"picture"] ?: @"bilinear").UTF8String;
+    args.push_back("--present_effect=" + picture.substr(0, picture.find('_')));
+    args.push_back(std::string("--present_cas_additional_sharpness=") + (picture == "cas_max" ? "1.0" : "0.0"));
+    args.push_back(std::string("--present_fsr_sharpness_reduction=") + (picture == "fsr_max" ? "0.0" : "0.6"));
+    args.push_back(std::string("--ios_display_preset=") + (s[@"output_size"] ?: @"retina").UTF8String);
+    args.push_back(std::string("--r4_gamma=") + (s[@"brightness"] ?: @"1").UTF8String);
+    args.push_back(std::string("--r4_contrast=") + (s[@"contrast"] ?: @"1").UTF8String);
+    NSString* tone = s[@"tone"] ?: @"normal";
+    const bool warm = [tone isEqualToString:@"warm"], cool = [tone isEqualToString:@"cool"];
+    args.push_back(std::string("--r4_red=") + (cool ? "0.9" : "1.0"));
+    args.push_back(std::string("--r4_green=") + (warm || cool ? "0.97" : "1.0"));
+    args.push_back(std::string("--r4_blue=") + (warm ? "0.86" : "1.0"));
+    args.push_back(std::string("--anisotropic_override=") + (s[@"aniso"] ?: @"3").UTF8String);
+  }
+
+  // Clear memory page state
+'''))
+edit("ios/src/ios_main.mm", ("    auto gameArgs = BuildGameArguments(docs, caches, gameSource);\n", '''    // Only for a smaller picture: the default keeps the path that has been tested.
+    if (![fnc::launcher::ReadSettings(docs)[@"output_size"] isEqualToString:@"retina"]) nfsmw::lifecycle::RegisterMetalPresetCallbacks();
+    auto gameArgs = BuildGameArguments(docs, caches, gameSource);
+'''))
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
 for f in ("ios/src/launcher.mm", "ios/src/save_manager.mm"):
