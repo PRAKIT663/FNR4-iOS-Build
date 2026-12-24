@@ -1,2 +1,2 @@
 # levels of callers, levels of callees, addresses (@ = a global: the functions that write it; ~ = text; = = strings; + = functions with a string; $A+N = data; A-B = range)
-0 0 82719000-8271C800 82466000-82467600 82329000-8232D000 82313000-82314000 8233E000-8233F400 $820C3650+300 $82159A00+200 $82F76D40+40 $82F77640+80
+0 0 82676000-82696000 =aems =csis
