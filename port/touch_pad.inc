@@ -7,7 +7,8 @@ struct R4Spot {
   float x, y;     // centre of the control
   float w, h;
 };
-enum R4Kind { kStick, kFlick, kPunchKey, kAxisKey, kButtonKey, kDirection };
+enum R4Kind { kStick, kFlick, kRawStick, kPunchKey, kAxisKey, kButtonKey, kDirection };
+extern std::atomic<bool> r4_knockdown;  // round4_hooks.inc: a boxer is down, the referee counts
 enum R4Page { kRing = 1, kMenu = 2 };
 struct R4Control {
   const char* id;
@@ -15,7 +16,7 @@ struct R4Control {
   NSString* sub;
   int kind, code;  // R4Punch, axis or button
   int pages;
-  int style;       // 0 always, 1 six buttons only, 2 flick only
+  int style;       // 0 always, 1 six buttons only, 2 flick only, 3 while the right stick is out (in place of 1 and 2)
   uint32_t color;
   R4Spot spot;
 };
@@ -32,6 +33,8 @@ static const std::vector<R4Control>& R4Controls() {
       {"lu", @"เสย", @"ซ้าย", kPunchKey, kLeftUppercut, kRing, 1, blue, {1, 1, 116, 38, 64, 64}},
       {"ru", @"เสย", @"ขวา", kPunchKey, kRightUppercut, kRing, 1, red, {1, 1, 42, 38, 64, 64}},
       {"flick", @"หมัด", nil, kFlick, 0, kRing, 2, red, {1, 1, 84, 86, 150, 150}},
+      // The right stick as it is, no punches read out of it: getting up after a knockdown takes both sticks.
+      {"getup", @"ลุก", nil, kRawStick, 0, kRing, 3, gold, {1, 1, 92, 104, 176, 176}},
       {"rt", @"กัน", @"กดค้าง", kAxisKey, kFNCAxisTriggerRight, kRing, 0, gold, {1, 1, 204, 48, 82, 82}},
       {"rb", @"หนัก", @"RB", kButtonKey, kFNCButtonRB, kRing, 0, steel, {1, 1, 196, 126, 56, 56}},
       {"lt", @"ลำตัว", @"LT", kAxisKey, kFNCAxisTriggerLeft, kRing, 0, steel, {1, 1, 196, 190, 56, 56}},
@@ -204,6 +207,10 @@ static NSString* R4LayoutPath() {
   NSMutableDictionary* _saved;     // id -> {x, y: centre as a part of the view, s: size}, "alpha"
   UIButton* _page;
   UIButton* _edit;
+  UIButton* _stick;                // right stick in place of the punches, by hand
+  NSTimer* _watch;
+  BOOL _stickByHand, _down;
+  CFTimeInterval _downSeen;
   UIView* _panel;
   UISlider* _size;
   UISlider* _alpha;
@@ -226,7 +233,7 @@ static NSString* R4LayoutPath() {
 
   for (const R4Control& c : R4Controls()) {
     UIView* view = nil;
-    if (c.kind == kStick || c.kind == kFlick) {
+    if (c.kind == kStick || c.kind == kFlick || c.kind == kRawStick) {
       view = [[FNCThumbstickView alloc] initWithTitle:c.title
                                                 axisX:c.kind == kStick ? kFNCAxisLeftX : kFNCAxisRightX
                                                 axisY:c.kind == kStick ? kFNCAxisLeftY : kFNCAxisRightY
@@ -241,8 +248,10 @@ static NSString* R4LayoutPath() {
   }
   _page = [self pill:@"" action:@selector(turnPage)];
   _edit = [self pill:@"ปรับปุ่ม" action:@selector(startEditing)];
+  _stick = [self pill:@"ก้านขวา" action:@selector(turnStick)];
   [self addSubview:_page];
   [self addSubview:_edit];
+  [self addSubview:_stick];
   __weak FNCVirtualControllerOverlay* weak = self;
   g_r4_next_changed = ^{
     FNCVirtualControllerOverlay* pad = weak;
@@ -290,11 +299,12 @@ static NSString* R4LayoutPath() {
   const CGFloat left = MAX(safe.left - 12, 14), right = MAX(safe.right - 12, 14);
   const CGFloat top = MAX(safe.top, 8), bottom = MAX(safe.bottom - 6, 10);
   const int page = _menuNavigationMode ? kMenu : kRing;
-  const int style = g_boxing_style == 0 ? 2 : 1;
+  const int style = (_stickByHand || _down) && !_editing ? 3 : g_boxing_style == 0 ? 2 : 1;
   for (const R4Control& c : R4Controls()) {
     NSString* key = @(c.id);
     UIView* view = _views[key];
     view.hidden = !(c.pages & page) || (c.style && c.style != style);
+    if (c.pages & kRing && c.style == 3 && _editing) view.hidden = YES;
     view.alpha = self.opacity;
     view.userInteractionEnabled = !_editing;
     const R4Spot& p = c.spot;
@@ -320,6 +330,10 @@ static NSString* R4LayoutPath() {
   _edit.frame = CGRectMake(W / 2 + 10, top + 3, 72, 30);
   _page.alpha = _edit.alpha = MAX(self.opacity, 0.45);
   _edit.hidden = _editing;
+  _stick.frame = CGRectMake(W / 2 - 160, top + 3, 72, 30);
+  _stick.alpha = _page.alpha;
+  _stick.hidden = _editing || _menuNavigationMode;
+  _stick.backgroundColor = _stickByHand || _down ? R4Color(0xC8961E, 0.9) : [UIColor colorWithWhite:0.08 alpha:0.7];
   _panel.frame = CGRectMake(W / 2 - 165, top + 42, 330, 128);
 }
 
@@ -339,6 +353,48 @@ static NSString* R4LayoutPath() {
   r4_menu_page.store(_menuNavigationMode, std::memory_order_relaxed);
   [self showPicked];
   [self setNeedsLayout];
+}
+
+#pragma mark The right stick for getting up
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  [_watch invalidate];
+  _watch = nil;
+  if (!self.window || _finished) return;   // not in the launcher's editor
+  __weak FNCVirtualControllerOverlay* weak = self;
+  _watch = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer* timer) {
+    FNCVirtualControllerOverlay* pad = weak;
+    if (!pad) [timer invalidate];
+    else [pad lookForKnockdown];
+  }];
+}
+
+- (void)lookForKnockdown {
+  const CFTimeInterval now = CACurrentMediaTime();
+  const bool counting = r4_knockdown.load(std::memory_order_relaxed);
+  if (counting) _downSeen = now;
+  const BOOL down = counting || (_down && now - _downSeen < 0.7);   // no punch from a thumb still on the stick
+  if (down == _down) return;
+  [self letGoOfRightHand];
+  _down = down;
+  [self setNeedsLayout];
+}
+
+- (void)turnStick {
+  [self letGoOfRightHand];
+  _stickByHand = !_stickByHand;
+  [self setNeedsLayout];
+}
+
+// What is about to be hidden is let go; the left stick stays in the hand.
+- (void)letGoOfRightHand {
+  for (const R4Control& c : R4Controls()) {
+    if (!c.style) continue;
+    UIView* view = _views[@(c.id)];
+    if ([view isKindOfClass:R4Key.class]) [(R4Key*)view letGo];
+    else if (!view.hidden && SDL_WasInit(SDL_INIT_JOYSTICK)) [(FNCThumbstickView*)view resetStick];
+  }
 }
 
 #pragma mark Changing the layout

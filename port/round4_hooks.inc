@@ -132,6 +132,9 @@ float LoadFloat(const uint8_t* base, uint32_t address) {
 }
 }  // namespace
 
+// 0x800: a boxer is down and the count is on (set by sub_8231E7B8, gone when he stands or is counted out). The pad shows the right stick then.
+std::atomic<bool> r4_knockdown{false};
+
 extern "C" void sub_82321510(PPCContext& __restrict ctx, uint8_t* base) {
   static uint32_t a = 0, b = 0;
   static int lines = 0;
@@ -149,6 +152,7 @@ extern "C" void sub_82321510(PPCContext& __restrict ctx, uint8_t* base) {
     REXLOG_INFO("[R4-STATE] {:08X} {:08X}, mode {}", x, y, Load32(base, state + 12));
   }
   a = x, b = y;
+  r4_knockdown.store((x & 0x800) != 0, std::memory_order_relaxed);
   __imp__sub_82321510(ctx, base);
 }
 // The game's speed for the mix (0 = stands still, 1 = slow, 2 = normal, 3 = fast): logged.
