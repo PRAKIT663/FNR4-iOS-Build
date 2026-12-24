@@ -1147,6 +1147,9 @@ edit("ios/src/lifecycle.mm",
      ("#include \"lifecycle.h\"\n", "#include \"lifecycle.h\"\n#include <atomic>\nextern std::atomic<int> r4_thermal_state;  // the SDK's vulkan_presenter.cpp\n"))
 edit("ios/src/touch_controls.mm",
      ('#include "touch_controls.h"\n', '#include "touch_controls.h"\n#include <atomic>\nextern std::atomic<bool> r4_menu_page;  // the SDK\'s vulkan_presenter.cpp\n'))
+# How much memory the app has left, and what the processor does: every 30 s in fnc.log (an iPhone 13 ends the app in a real venue).
+edit("ios/src/ios_main.mm", ('    fnc::boot::Trace(initialized ? "game: OnInitialize done, entering main loop"',
+     '    if (initialized) nfsmw::memory::StartPeriodicReports(30);\n    fnc::boot::Trace(initialized ? "game: OnInitialize done, entering main loop"'))
 # 15. The row for the output size is gone: every size but the screen's own stayed black on the iPhone 15 after two attempts, and there is nothing
 # to win (scaling the finished 720p picture to the screen costs the GPU well under a millisecond). The saved choice is no longer read.
 edit("ios/src/launcher.mm",
