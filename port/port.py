@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.11.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.11.1")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -905,7 +905,7 @@ edit("ios/src/launcher.mm", ('''           {@"clear_memory_page_state", OptionTy
             @"ลองทีละแบบแล้วดูฉากเดินเข้าเวที ถ้าแบบไหนก้อนดำหายให้จำเลขไว้ แบบที่ไม่หายให้กลับเป็นปิด",
             @"0",
             {{@"ปิด", @"0"},
-             {@"แบบ 1", @"1"},
+             {@"แบบ 1 (ช้ามากตอนพักยก ความละเอียดต่ำกว่า 1x ไม่มีผล)", @"1"},
              {@"แบบ 2", @"2"},
              {@"แบบ 3", @"3"},
              {@"แบบ 4", @"4"},
@@ -942,9 +942,9 @@ if "#include <algorithm>" not in t: p.write_text("#include <algorithm>\n" + t, e
 # 7m. The scene itself below 720p (port/patch_ios_r4_scene_scale.py).
 shutil.copy(here / "patch_ios_r4_scene_scale.py", base / "tools/ios/patch_ios_r4_scene_scale.py")
 shutil.copy(here / "patch_ios_r4_stereo.py", base / "tools/ios/patch_ios_r4_stereo.py")
-for f in ("patch_ios_r4_framegen.py", "patch_ios_r4_textures.py", "R4Framegen.h", "r4_shaders.h"):
+for f in ("patch_ios_r4_sound.py", "patch_ios_r4_framegen.py", "patch_ios_r4_textures.py", "R4Framegen.h", "r4_shaders.h"):
     shutil.copy(here / f, base / "tools/ios" / f)
-edit("tools/ios/prepare_sdk.py", ('    "patch_ios_capture_trace",\n', '    "patch_ios_capture_trace",\n    "patch_ios_r4_scene_scale",\n    "patch_ios_r4_stereo",\n    "patch_ios_r4_framegen",\n    "patch_ios_r4_textures",\n'))
+edit("tools/ios/prepare_sdk.py", ('    "patch_ios_capture_trace",\n', '    "patch_ios_capture_trace",\n    "patch_ios_r4_scene_scale",\n    "patch_ios_r4_stereo",\n    "patch_ios_r4_framegen",\n    "patch_ios_r4_textures",\n    "patch_ios_r4_sound",\n'))
 edit("ios/src/launcher.mm",
      ("""    args.push_back(std::string("--ios_display_preset=")""", """    args.push_back(std::string("--r4_scene_sixteenths=") + std::to_string(scale.doubleValue < 1.0 ? int(scale.doubleValue * 16.0 + 0.5) : 16));
     args.push_back(std::string("--ios_display_preset=")"""))

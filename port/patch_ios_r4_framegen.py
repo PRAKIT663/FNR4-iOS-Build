@@ -229,6 +229,27 @@ void Presenter::R4ScheduleHeldPicture() {
 
 void Presenter::PaintFromUIThread(bool force_paint) {
 '''),
+    (PR, "do not sleep past the held picture",
+     '''    const auto deadline =
+        ios_ui_tick::last_paint +
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(1.0 / double(hz)));
+''',
+     '''    auto deadline =
+        ios_ui_tick::last_paint +
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(1.0 / double(hz)));
+    // LOCAL PATCH - Round 4: this wait holds the main thread, so the timer of the held picture could not run in it, and six of seven real
+    // pictures were skipped (fnc.log of 0.11.0).
+    if (const uint64_t held = r4_real_due_ns.load(std::memory_order_relaxed)) {
+      static mach_timebase_info_data_t base = {};
+      if (!base.denom) {
+        mach_timebase_info(&base);
+      }
+      const uint64_t now = mach_absolute_time() * base.numer / base.denom;
+      deadline = std::min(deadline, std::chrono::steady_clock::now() + std::chrono::nanoseconds(held > now ? held - now : 0));
+    }
+'''),
     (PR, "start it",
      '''      ios_timing::g_ui_paints.fetch_add(1, std::memory_order_relaxed);
 ''',
