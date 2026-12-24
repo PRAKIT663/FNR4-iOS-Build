@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.10.0")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.10.1")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -1084,6 +1084,31 @@ edit("ios/src/launcher.mm",
     view.clipsToBounds = YES;
     view.layer.cornerRadius = ownCover ? 16 : 0;
     view.translatesAutoresizingMaskIntoConstraints = NO;"""))
+# 13. One switch for phones short of memory; on by itself with 4 GB (iPhone 13).
+edit("ios/src/launcher.mm",
+     ("""      {@"ประสิทธิภาพ", nil,
+       {
+""", """      {@"ประสิทธิภาพ", nil,
+       {
+           {@"low_memory", OptionType::kSwitch, @"โหมดประหยัดแรม",
+            @"เปิดเมื่อแอปเด้งกลางเกม หรือเครื่องแรม 4 GB ใช้แรมภาพพื้นผิวแค่ 256 MB อาจกระตุกตอนเปลี่ยนฉาก",
+            NSProcessInfo.processInfo.physicalMemory < 5000000000ull ? @"true" : @"false"},
+"""),
+     ("""  if (tc_int <= 0) tc_int = 512;
+""", """  if (tc_int <= 0) tc_int = 512;
+  const bool low_memory = [s[@"low_memory"] boolValue];
+  if (low_memory) tc_int = 256;
+"""),
+     ("""  args.push_back(std::string("--texture_cache_memory_limit_render_to_texture=256"));""",
+      """  args.push_back(std::string("--texture_cache_memory_limit_render_to_texture=") + (low_memory ? "128" : "256"));"""),
+     ("""(scale.doubleValue >= 2.0 ? "2" : "1"));""", """(scale.doubleValue >= 2.0 && ![s[@"low_memory"] boolValue] ? "2" : "1"));"""))
+# These were set again after the launcher's settings, so the rows for memory and for the effects never did anything.
+edit("ios/src/ios_main.mm",
+     ("""  SetArgument(args, "--async_shader_compilation=false");
+  SetArgument(args, "--texture_cache_memory_limit_soft=512");
+  SetArgument(args, "--texture_cache_memory_limit_hard=1024");
+  SetArgument(args, "--texture_cache_memory_limit_render_to_texture=256");
+""", ""))
 if unused: sys.exit(f"thai.tsv: not in the app: {sorted(unused)}")
 
 # 8. Own icon.

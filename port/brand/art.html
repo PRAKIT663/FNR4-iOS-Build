@@ -1,33 +1,48 @@
-<html><body style="margin:0;background:#000"><svg id="s" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-<defs>
-<radialGradient id="arena" cx="50%" cy="38%" r="75%"><stop offset="0" stop-color="#7a1420"/><stop offset=".45" stop-color="#2b0a18"/><stop offset="1" stop-color="#08050c"/></radialGradient>
-<linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2cf" stop-opacity=".55"/><stop offset="1" stop-color="#ffd98a" stop-opacity="0"/></linearGradient>
-<radialGradient id="redG" cx="38%" cy="28%" r="80%"><stop offset="0" stop-color="#ff7a63"/><stop offset=".4" stop-color="#e0262b"/><stop offset="1" stop-color="#6d0b14"/></radialGradient>
-<radialGradient id="blueG" cx="38%" cy="28%" r="80%"><stop offset="0" stop-color="#8fd0ff"/><stop offset=".4" stop-color="#2173dc"/><stop offset="1" stop-color="#0a2358"/></radialGradient>
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9a6"/><stop offset=".5" stop-color="#f5c542"/><stop offset="1" stop-color="#b97a12"/></linearGradient>
-<linearGradient id="cuff" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#b9bcc8"/></linearGradient>
-<radialGradient id="flash"><stop offset="0" stop-color="#fff"/><stop offset=".25" stop-color="#ffe9a6" stop-opacity=".9"/><stop offset="1" stop-color="#f5a030" stop-opacity="0"/></radialGradient>
-<filter id="blur"><feGaussianBlur stdDeviation="14"/></filter><filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
-<!-- glove punching right: cuff at left -->
-<g id="glove"><path d="M-250-62 h86 v124 h-86 q-14 0-14-14 v-96 q0-14 14-14z" fill="url(#cuff)"/><path d="M-222-62v124M-196-62v124" stroke="#8d90a0" stroke-width="5"/>
-<path d="M-168-66 C-130-104-70-128 0-124 C74-120 116-76 118-14 C120 56 74 104 4 106 C-60 108-120 92-168 66z" fill="FILL"/>
-<path d="M-128 34 C-108 -4 -56 -14 -12 0 C30 14 38 56 6 76 C-40 100 -104 94 -128 72z" fill="FILL" stroke="#0005" stroke-width="7"/>
-<path d="M-96-84 C-54-104 6-106 46-88" stroke="#fff" stroke-opacity=".55" stroke-width="15" stroke-linecap="round" fill="none"/>
-<path d="M84-60 C100-34 102 0 92 32" stroke="#0003" stroke-width="9" stroke-linecap="round" fill="none"/></g></defs></svg>
-<script>
-const q=new URLSearchParams(location.search),m=q.get('m'),S=document.getElementById('s');
-const [W,H]={cover:[1800,600],act:[1000,1000],icon:[1024,1024]}[m];S.setAttribute('width',W);S.setAttribute('height',H);S.setAttribute('viewBox',`0 0 ${W} ${H}`);
-const g=S.querySelector('#glove').innerHTML;S.querySelector('defs').innerHTML+=`<g id="gr">${g.replaceAll('FILL','url(#redG)')}</g><g id="gb">${g.replaceAll('FILL','url(#blueG)')}</g>`;
-let o='',R=(a=>()=>(a=(a*16807)%2147483647)/2147483647)(77);
-const beams=(xs,l)=>xs.map(([x,t])=>`<polygon points="${x-10},-10 ${x+10},-10 ${t+l*.28},${l} ${t-l*.28},${l}" fill="url(#beam)" filter="url(#blur)"/>`).join('');
-const ropes=(y,gap,w)=>['#f4f4f8','#e0262b','#f4f4f8'].map((c,i)=>`<path d="M0 ${y+i*gap} Q${W/2} ${y+i*gap+w*2} ${W} ${y+i*gap}" stroke="#0008" stroke-width="${w+5}" fill="none" transform="translate(0 5)"/><path d="M0 ${y+i*gap} Q${W/2} ${y+i*gap+w*2} ${W} ${y+i*gap}" stroke="${c}" stroke-width="${w}" fill="none"/>`).join('');
-const crowd=(y,h,n)=>{let c='';for(let r=0;r<4;r++)for(let i=0;i<n;i++){const x=(i+R())*W/n,yy=y+r*h/4+R()*12,s=11+r*3;c+=`<circle cx="${x}" cy="${yy}" r="${s}" fill="rgb(${28+r*4},${10+r*2},${22+r*3})"/><rect x="${x-s*1.6}" y="${yy+s*.8}" width="${s*3.2}" height="${h/3}" rx="${s}" fill="rgb(${22+r*4},${8+r*2},${18+r*3})"/>`}for(let i=0;i<n/2;i++)c+=`<circle cx="${R()*W}" cy="${y+R()*h}" r="${1.5+R()*3}" fill="#fff" opacity="${.4+R()*.6}"/>`;return c};
-const star=(x,y,r)=>{let p='';for(let i=0;i<24;i++){const a=i*Math.PI/12,k=i%2?r*.38:r*(.75+R()*.35);p+=`${x+Math.cos(a)*k},${y+Math.sin(a)*k} `}return `<circle cx="${x}" cy="${y}" r="${r*1.5}" fill="url(#flash)"/><polygon points="${p}" fill="#fff6da"/>`};
-o+=`<rect width="${W}" height="${H}" fill="url(#arena)"/>`;
-if(m=='cover'){o+=beams([[250,520],[700,860],[1100,940],[1550,1280]],600)+crowd(235,150,64)+`<rect y="330" width="${W}" height="270" fill="#08050c" opacity=".35"/>`+ropes(500,34,11);
- o+=star(1290,280,120)+`<use href="#gr" transform="translate(1130 285) rotate(-7) scale(1.12)"/><use href="#gb" transform="translate(1450 285) scale(-1.12 1.12) rotate(-7)"/>`;
- o+=`<g font-family="Inter Display,Inter" font-weight="900" font-style="italic" ><text x="96" y="262" font-size="138" textLength="690" lengthAdjust="spacingAndGlyphs" fill="#000" opacity=".5" transform="translate(6 8)">KNOCKOUT</text><text x="96" y="262" font-size="138" textLength="690" lengthAdjust="spacingAndGlyphs" fill="#fff">KNOCKOUT</text><text x="96" y="418" font-size="170" fill="url(#gold)">360</text></g><text x="462" y="372" font-family="Loma" font-weight="bold" font-size="46" fill="#ffe9a6">ขึ้นสังเวียน</text><text x="462" y="420" font-family="Loma" font-weight="bold" font-size="34" fill="#fff" opacity=".85">มวยบนมือถือของคุณเอง</text>`}
-if(m=='act'){S.style.background='transparent';o=`<circle cx="500" cy="470" r="440" fill="url(#flash)" opacity=".28"/><circle cx="500" cy="450" r="350" fill="#0b0710" opacity=".6" stroke="url(#gold)" stroke-width="10"/>`+star(500,440,105)+`<use href="#gr" transform="translate(330 445) rotate(-8) scale(1.12)"/><use href="#gb" transform="translate(670 445) scale(-1.12 1.12) rotate(-8)"/><text x="500" y="935" text-anchor="middle" font-family="Inter Display,Inter" font-weight="900" font-style="italic" font-size="96" fill="url(#gold)">KNOCKOUT 360</text>`}
-if(m=='icon'){o+=beams([[200,380],[824,644]],900)+ropes(800,66,20)+star(640,380,150)+`<use href="#gr" transform="translate(500 500) rotate(-32) scale(2.05)"/>`}
-S.innerHTML+=o;if(m=='act')document.body.style.background='transparent';
+<html><body style="margin:0;background:#000"><svg id="s" xmlns="http://www.w3.org/2000/svg" width="1800" height="600" viewBox="0 0 1800 600"></svg><script>
+const m=new URLSearchParams(location.search).get('m');let a=99;const R=()=>(a=(a*16807)%2147483647)/2147483647;
+const D=`<defs>
+<radialGradient id="rg" cx="40%" cy="26%" r="82%"><stop offset="0" stop-color="#ff8a70"/><stop offset=".38" stop-color="#d81f28"/><stop offset="1" stop-color="#4a060d"/></radialGradient>
+<radialGradient id="kg" cx="40%" cy="24%" r="85%"><stop offset="0" stop-color="#6a6f80"/><stop offset=".4" stop-color="#23252f"/><stop offset="1" stop-color="#07070b"/></radialGradient>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0bd"/><stop offset=".45" stop-color="#f2bf3b"/><stop offset=".55" stop-color="#a96a0c"/><stop offset="1" stop-color="#ffd977"/></linearGradient>
+<linearGradient id="skin" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#a02a22"/><stop offset=".2" stop-color="#2a0f12"/><stop offset=".5" stop-color="#0c0709"/><stop offset=".8" stop-color="#0f1a33"/><stop offset="1" stop-color="#2f74cf"/></linearGradient>
+<radialGradient id="fl"><stop offset="0" stop-color="#fff"/><stop offset=".3" stop-color="#ffd27a" stop-opacity=".85"/><stop offset="1" stop-color="#ff7a20" stop-opacity="0"/></radialGradient>
+<filter id="b" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="110"/></filter><filter id="b2"><feGaussianBlur stdDeviation="5"/></filter>
+<filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="2"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .5 -.18"/></filter></defs>`;
+const T=(x,y,t,s,f,o='')=>`<text x="${x+4}" y="${y+6}" font-family="Loma" font-weight="bold" font-size="${s}" fill="#000" opacity=".6" ${o}>${t}</text><text x="${x}" y="${y}" font-family="Loma" font-weight="bold" font-size="${s}" fill="${f}" ${o}>${t}</text>`;
+const E=(x,y,t,s,f,o='')=>`<text x="${x}" y="${y}" font-family="Inter Display,Inter" font-weight="900" font-style="italic" font-size="${s}" fill="${f}" ${o}>${t}</text>`;
+const grain='<rect width="1800" height="600" filter="url(#n)" opacity=".13"/>';
+const fist=(f,id)=>`<g><path d="M-118 20 C-128-70-86-128 0-130 C88-128 128-68 118 22 C110 92 64 122 0 122 C-66 122-110 92-118 20z" fill="url(#${f})"/>
+<path d="M-92-52 C-60-96 60-96 92-52" stroke="#0005" stroke-width="7" fill="none"/><path d="M-60-104 C-20-120 30-118 62-102" stroke="#fff" stroke-opacity=".5" stroke-width="13" stroke-linecap="round" fill="none"/>
+<path d="M-112 34 C-96-10-34-16 8 0 C40 14 40 58 6 74 C-40 92-96 88-112 34z" fill="url(#${f})" stroke="#0006" stroke-width="6"/></g>`;
+let o='';
+if(m=='1'){ // boxer behind his guard, red light left, blue light right
+ o+=`<rect width="1800" height="600" fill="#07060b"/><ellipse cx="820" cy="300" rx="620" ry="420" fill="#c01822" opacity=".5" filter="url(#b)"/><ellipse cx="1700" cy="300" rx="520" ry="420" fill="#1c5fd0" opacity=".5" filter="url(#b)"/>`;
+ for(let i=0;i<70;i++)o+=`<circle cx="${R()*1800}" cy="${R()*600}" r="${1+R()*3.5}" fill="${R()<.5?'#ff9a7a':'#9cc8ff'}" opacity="${.2+R()*.6}"/>`;
+ o+=`<g transform="translate(1270 26)"><path d="M-430 640 C-420 470-330 410-190 385 C-120 372-92 350-90 300 L90 300 C92 350 120 372 190 385 C330 410 420 470 430 640z" fill="url(#skin)"/>
+ <path d="M-104 170 C-108 60-60 14 0 14 C60 14 108 60 104 170 C100 262 58 330 0 332 C-58 330-100 262-104 170z" fill="url(#skin)"/>
+ <path d="M-104 130 C-112 40-58 2 0 2 C58 2 112 40 104 130 C84 92 56 82 0 82 C-56 82-84 92-104 130z" fill="#050407"/>
+ <path d="M-70 168 q30-16 56 2M70 168 q-30-16-56 2" stroke="#000" stroke-width="13" fill="none"/><path d="M-60 186 q20 10 42 2M60 186 q-20 10-42 2" stroke="#ffd9a0" stroke-width="4" opacity=".85" fill="none"/>
+ <g transform="translate(-128 330) rotate(-12) scale(1.14)">${fist('rg')}</g><g transform="translate(128 330) rotate(12) scale(-1.14 1.14)">${fist('rg')}</g>
+ <path d="M-232 470 L-74 476 L-120 660 L-330 660z" fill="url(#skin)"/><path d="M232 470 L74 476 L120 660 L330 660z" fill="url(#skin)"/><path d="M-226 440 L-58 446 L-72 508 L-240 500z" fill="#f3f3f6"/><path d="M226 440 L58 446 L72 508 L240 500z" fill="#d6dae6"/><path d="M-233 472 L-65 478M233 472 L65 478" stroke="#c01822" stroke-width="10"/></g>`;
+ o+=T(90,300,'ขึ้นสังเวียน',150,'#fff')+T(96,392,'ยกนี้ต้องน็อก',66,'#ffcf5a');}
+if(m=='2'){ // fist at the viewer
+ o+=`<rect width="1800" height="600" fill="#c4121d"/>`;for(let i=0;i<64;i++){const t=i*Math.PI/32+R()*.05,w=.018+R()*.03;o+=`<polygon points="1240,300 ${1240+1900*Math.cos(t-w)},${300+1900*Math.sin(t-w)} ${1240+1900*Math.cos(t+w)},${300+1900*Math.sin(t+w)}" fill="${i%2?'#7d0711':'#f2402f'}" opacity=".75"/>`}
+ o+=`<circle cx="1240" cy="300" r="520" fill="url(#fl)" opacity=".8"/><g transform="translate(1240 312) rotate(-6) scale(2.15)">${fist('kg')}</g><rect width="900" height="600" fill="#000" opacity=".0"/>`;
+ o+=E(80,300,'ROUND',190,'#fff','stroke="#1a0205" stroke-width="16" paint-order="stroke"')+E(80,455,'ONE',190,'url(#gold)','stroke="#1a0205" stroke-width="16" paint-order="stroke"')+T(520,448,'เริ่มยกแรก',72,'#fff');}
+if(m=='3'){ // champion belt
+ o+=`<rect width="1800" height="600" fill="#0a0a10"/><ellipse cx="1290" cy="300" rx="640" ry="330" fill="#a8751a" opacity=".45" filter="url(#b)"/>`;
+ o+=`<path d="M790 226 Q1290 170 1820 226 L1820 386 Q1290 442 790 386z" fill="#17151b" stroke="url(#gold)" stroke-width="7"/><path d="M806 244 Q1290 190 1810 244M806 368 Q1290 422 1810 368" stroke="#6b5520" stroke-width="3" stroke-dasharray="14 9" fill="none"/>`;
+ for(const x of[-370,370])o+=`<g transform="translate(${1290+x} 308)"><circle r="82" fill="url(#gold)"/><circle r="64" fill="#8f1019" stroke="#5a0a10" stroke-width="5"/><g transform="scale(.36)">${fist('rg')}</g></g>`;
+ let p='';for(let i=0;i<32;i++){const t=i*Math.PI/16,k=i%2?196:222;p+=`${1290+k*1.12*Math.cos(t)},${306+k*Math.sin(t)} `}
+ o+=`<polygon points="${p}" fill="url(#gold)"/><ellipse cx="1290" cy="306" rx="190" ry="170" fill="#11121a" stroke="url(#gold)" stroke-width="10"/><g transform="translate(1220 330) rotate(-24) scale(.72)">${fist('rg')}</g><g transform="translate(1360 330) rotate(24) scale(-.72 .72)">${fist('rg')}</g>`;
+ for(const[x,y,r]of[[1290,186,24],[1230,200,15],[1350,200,15]]){let q='';for(let i=0;i<10;i++){const t=-Math.PI/2+i*Math.PI/5,k=i%2?r*.42:r;q+=`${x+k*Math.cos(t)},${y+k*Math.sin(t)} `}o+=`<polygon points="${q}" fill="url(#gold)"/>`}
+ for(let i=0;i<60;i++)o+=`<circle cx="${600+R()*1200}" cy="${R()*600}" r="${1+R()*3}" fill="#ffe3a0" opacity="${.2+R()*.7}"/>`;
+ o+=T(90,300,'แชมป์โลก',138,'url(#gold)')+T(96,390,'เข็มขัดรอคุณอยู่',64,'#fff');}
+
+if(m=='icon'||m=='act'){const S=document.getElementById('s'),N=1024;S.setAttribute('width',N);S.setAttribute('height',N);S.setAttribute('viewBox','0 0 1024 1024');
+ if(m=='act')document.body.style.background='transparent';let p='';for(let i=0;i<32;i++){const t=i*Math.PI/16,k=i%2?196:222;p+=`${k*Math.cos(t)},${k*Math.sin(t)} `}
+ const star=(x,y,r)=>{let q='';for(let i=0;i<10;i++){const t=-Math.PI/2+i*Math.PI/5,k=i%2?r*.42:r;q+=`${x+k*Math.cos(t)},${y+k*Math.sin(t)} `}return `<polygon points="${q}" fill="url(#gold)"/>`};
+ o=m=='icon'?`<rect width="1024" height="1024" fill="#0a0a10"/><circle cx="512" cy="512" r="430" fill="#c98f24" opacity=".6" filter="url(#b)"/><path d="M0 372 H1024 V652 H0z" fill="#17151b" stroke="url(#gold)" stroke-width="16"/><path d="M0 404H1024M0 620H1024" stroke="#6b5520" stroke-width="6" stroke-dasharray="26 16"/>`:'';
+ o+=`<g transform="translate(512 512) scale(${m=='icon'?2.02:2.15})"><polygon points="${p}" fill="url(#gold)"/><circle r="172" fill="#11121a" stroke="url(#gold)" stroke-width="10"/><g transform="translate(-66 26) rotate(-24) scale(.7)">${fist('rg')}</g><g transform="translate(66 26) rotate(24) scale(-.7 .7)">${fist('rg')}</g>${star(0,-116,25)+star(-58,-100,15)+star(58,-100,15)}</g>`;
+ S.innerHTML=D+o;}else document.getElementById('s').innerHTML=D+o+grain;
 </script></body></html>
