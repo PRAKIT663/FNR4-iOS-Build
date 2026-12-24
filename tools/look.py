@@ -62,8 +62,19 @@ for x in sys.argv[5:]:
             if re.search(x[1:].encode(), m[0], re.I):
                 t = m.start() + 0x82000000
                 head.append(f"// TEXT {t:08X} {m[0][:100].decode()} | " + " ".join(f"{a:08X}" for a in by_addr.get(t, ())))
+    elif x[0] == "$":  # $ADDR+LEN: words of the image
+        img = Path("image.bin").read_bytes(); a, n = (int(v, 16) for v in x[1:].split("+"))
+        for t in range(a, a + n, 16):
+            b = img[t - 0x82000000:t - 0x82000000 + 16]
+            head.append(f"// DATA {t:08X} {b.hex(' ', 4)} " + "".join(chr(c) if 31 < c < 127 else "." for c in b))
+    elif "-" in x:  # every function between two addresses
+        lo, hi = (int(v, 16) for v in x.split("-")); roots.update(a for a in starts if lo <= a < hi)
     else: roots.add(starts[bisect.bisect_right(starts, int(x, 16)) - 1])
 want = dict.fromkeys(roots, "root")
+if Path("image.bin").exists():  # who is called through a table: where the image holds the address of a function that was asked for
+    img = Path("image.bin").read_bytes()
+    for (v,), t in zip(__import__("struct").iter_unpack(">I", img[:len(img) & ~3]), range(0x82000000, 0x83000000, 4)):
+        if v in roots: head.append(f"// POINTER {t:08X} -> {v:08X}")
 for step, table, name in ((up, callers, "caller"), (down, calls, "callee")):
     edge = set(roots)
     for n in range(step):
