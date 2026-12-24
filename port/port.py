@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.9.2")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.9.3")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -944,15 +944,7 @@ shutil.copy(here / "patch_ios_r4_scene_scale.py", base / "tools/ios/patch_ios_r4
 shutil.copy(here / "patch_ios_r4_stereo.py", base / "tools/ios/patch_ios_r4_stereo.py")
 edit("tools/ios/prepare_sdk.py", ('    "patch_ios_capture_trace",\n', '    "patch_ios_capture_trace",\n    "patch_ios_r4_scene_scale",\n    "patch_ios_r4_stereo",\n'))
 edit("ios/src/launcher.mm",
-     ("""           {@"output_size", OptionType::kChoice,""", """           {@"scene_size", OptionType::kChoice, @"ความละเอียดที่เกมวาดจริง",
-            @"ลดเฉพาะฉาก 3 มิติ ตัวหนังสือกับเมนูยังคมเท่าเดิม ยิ่งต่ำการ์ดจอยิ่งทำงานน้อยลง",
-            @"16",
-            {{@"720p (เท่าเครื่อง Xbox)", @"16"},
-             {@"540p", @"12"},
-             {@"450p", @"10"},
-             {@"360p (ลื่นสุด เบลอสุด)", @"8"}}},
-           {@"output_size", OptionType::kChoice,"""),
-     ("""    args.push_back(std::string("--ios_display_preset=")""", """    args.push_back(std::string("--r4_scene_sixteenths=") + (s[@"scene_size"] ?: @"16").UTF8String);
+     ("""    args.push_back(std::string("--ios_display_preset=")""", """    args.push_back(std::string("--r4_scene_sixteenths=") + std::to_string(scale.doubleValue < 1.0 ? int(scale.doubleValue * 16.0 + 0.5) : 16));
     args.push_back(std::string("--ios_display_preset=")"""))
 table = [l.rstrip("\n").split("\t") for l in (here / "thai.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 unused = {en for en, _ in table}
@@ -962,6 +954,42 @@ for f in ("ios/src/launcher.mm", "ios/src/save_manager.mm"):
         a, b = f'@"{en}"', '@"' + th.replace('"', '\\"') + '"'
         if a in s: s = s.replace(a, b); unused.discard(en)
     p.write_text(s, encoding="utf-8")
+# One row for the resolution: 2x and 1x are the engine's own scale, below 1x the scene is drawn smaller. (Two rows were one too many: the
+# first ended at 1x and looked like the limit.)
+edit("ios/src/launcher.mm",
+     ("""            @"1x คือ 720p เท่าเครื่อง Xbox 2x คมขึ้นแต่ช้าลงมาก แนะนำ 1x",
+            @"1",
+            {{@"1x (720p ค่าเริ่มต้น)", @"1"},
+             {@"2x (1440p)", @"2"}}},""", """            @"ต่ำกว่า 1x ลดเฉพาะฉาก 3 มิติ ตัวหนังสือกับเมนูยังคมเท่าเดิม แนะนำ 0.75x",
+            @"1",
+            {{@"0.375x (270p เบลอมาก)", @"0.375"},
+             {@"0.5x (360p)", @"0.5"},
+             {@"0.625x (450p)", @"0.625"},
+             {@"0.75x (540p)", @"0.75"},
+             {@"1x (720p เท่าเครื่อง Xbox)", @"1"},
+             {@"2x (1440p ช้ามาก)", @"2"}}},"""),
+     ("""  NSString* scale = s[@"scale"] ?: @"1";
+  args.push_back(std::string("--resolution_scale=") + scale.UTF8String);""", """  NSString* scale = s[@"scale"] ?: @"1";
+  args.push_back(std::string("--resolution_scale=") + (scale.doubleValue >= 2.0 ? "2" : "1"));"""),
+     ("""    dict[@"fps_cap"] = @"60";
+    WriteSettings(documents, dict);
+  }
+
+  return dict;""", """    dict[@"fps_cap"] = @"60";
+    WriteSettings(documents, dict);
+  }
+  if (NSString* old = dict[@"scene_size"]) {   // 0.9.1 and 0.9.2 had a row of its own for the sizes below 1x
+    if (old.intValue < 16 && old.intValue >= 6 && ![dict[@"scale"] isEqualToString:@"2"]) {
+      dict[@"scale"] = [NSString stringWithFormat:@"%g", old.intValue / 16.0];
+    }
+    [dict removeObjectForKey:@"scene_size"];
+    WriteSettings(documents, dict);
+  }
+
+  return dict;"""))
+# Opening the app writes a new one-line log; do not let that push out the log of the last fight.
+edit("ios/src/ios_main.mm", ("  if (ec || bytes == 0) return;\n  fs::rename(current, logs / \"fnc.previous.log\", ec);",
+                             "  if (ec || bytes < 4096) return;\n  fs::rename(current, logs / \"fnc.previous.log\", ec);"))
 if unused: sys.exit(f"thai.tsv: not in the app: {sorted(unused)}")
 
 # 8. Own icon.

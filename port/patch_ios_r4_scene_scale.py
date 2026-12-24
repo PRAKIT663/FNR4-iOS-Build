@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Round 4: the 3D scene drawn below 720p (cvar r4_scene_sixteenths: 16 = 1280x720, 12 = 960x540, 10 = 800x450, 8 = 640x360).
+"""Round 4: the 3D scene drawn below 720p (cvar r4_scene_sixteenths: 16 = 1280x720, 12 = 960x540, 10 = 800x450, 8 = 640x360, 6 = 480x270).
 
 Copied into tools/ios by port.py and applied last.
 
@@ -58,13 +58,13 @@ REXCVAR_DEFINE_BOOL(gpu_sin_msaa, false, "GPU",'''),
      '''namespace rex::graphics::vulkan {
 ''',
      '''REXCVAR_DEFINE_INT32(r4_scene_sixteenths, 16, "GPU",
-                     "Round 4: size of the 3D scene in sixteenths of 1280x720 (16, 12, 10 or 8)");
+                     "Round 4: size of the 3D scene in sixteenths of 1280x720 (16, 12, 10, 8 or 6)");
 extern "C" uint32_t r4_guest_msaa;  // src/graphics/command_processor.cpp
 
 // Sixteenths for the pass the registers describe: less than 16 only for the scene.
 uint32_t R4SceneSixteenths(const rex::graphics::RegisterFile& regs) {
   const int32_t size = REXCVAR_GET(r4_scene_sixteenths);
-  if ((size != 12 && size != 10 && size != 8) || r4_guest_msaa != 2) return 16;
+  if ((size != 12 && size != 10 && size != 8 && size != 6) || r4_guest_msaa != 2) return 16;
   const auto surface = regs.Get<rex::graphics::reg::RB_SURFACE_INFO>();
   return surface.surface_pitch == 1280 && surface.msaa_samples == rex::graphics::xenos::MsaaSamples::k1X
              ? uint32_t(size)
