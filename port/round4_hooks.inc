@@ -207,3 +207,26 @@ extern "C" void sub_8232BCF8(PPCContext& __restrict ctx, uint8_t* base) {
   }
   __imp__sub_8232BCF8(ctx, base);
 }
+
+// ---------------------------------------------------------------------------
+// The people in the stands (r4_crowd = false: empty seats). CrowdRenderer (sub_823E4318, one object) collects who is in view (sub_823E3E70, a walk
+// through its tree), hands their places and poses to the GPU (sub_823E4210) and draws them only where its byte +700 says there is something to
+// draw. The game has the same way out itself, behind a debug switch in sub_823E4210. The sound of the crowd is another system.
+// ---------------------------------------------------------------------------
+REXCVAR_DEFINE_BOOL(r4_crowd, true, "Game", "Round 4: draw the people in the stands");
+extern "C" void __imp__sub_823E3E70(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_823E3E70(PPCContext& __restrict ctx, uint8_t* base) {
+  if (!REXCVAR_GET(r4_crowd)) return;
+  __imp__sub_823E3E70(ctx, base);
+}
+extern "C" void __imp__sub_823E4210(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_823E4210(PPCContext& __restrict ctx, uint8_t* base) {
+  if (!REXCVAR_GET(r4_crowd)) {
+    static bool said = false;
+    if (!said) REXLOG_INFO("[R4-CROWD] the stands stay empty");
+    said = true;
+    base[ctx.r3.u32 + 700] = 0;
+    return;
+  }
+  __imp__sub_823E4210(ctx, base);
+}

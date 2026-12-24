@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.11.5")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.11.6")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -1116,6 +1116,9 @@ edit("ios/src/launcher.mm",
      ("""           {@"fast_submit", OptionType::kSwitch,""", """           {@"frame_generation", OptionType::kSwitch, @"สร้างภาพแทรกระหว่างเฟรม",
             @"การ์ดจอวาดภาพเพิ่มระหว่างเฟรมจริง ภาพดูลื่นขึ้นตอนเกมได้ต่ำกว่า 45 FPS ปุ่มตอบช้าลงราว 0.02 วินาที ถ้าขอบภาพเพี้ยนให้ปิด",
             @"true"},
+           {@"crowd", OptionType::kSwitch, @"แสดงคนดูในสนาม",
+            @"ปิดแล้วเก้าอี้จะว่าง ลดงานการ์ดจอ เสียงเชียร์ยังอยู่ (ทดลอง)",
+            @"true"},
            {@"auto_size", OptionType::kSwitch, @"ลดความละเอียดเองตอนเครื่องไม่ไหว",
             @"ลดเฉพาะฉาก 3 มิติเมื่อการ์ดจอทำไม่ทัน (เดินขึ้นเวที พักยก) หรือเครื่องร้อนจัด แล้วปรับกลับเอง ไม่มีผลกับ 2x",
             @"true"},
@@ -1129,6 +1132,7 @@ edit("ios/src/launcher.mm",
   const auto on = [&](NSString* key) { return !s[key] || [s[key] boolValue]; };
   args.push_back(std::string("--r4_frame_generation=") + (on(@"frame_generation") ? "true" : "false"));
   args.push_back(std::string("--r4_auto_size=") + (on(@"auto_size") ? "true" : "false"));
+  args.push_back(std::string("--r4_crowd=") + (on(@"crowd") ? "true" : "false"));
   args.push_back(std::string("--r4_astc_textures=") + (on(@"compress_textures") ? "true" : "false"));
   args.push_back(std::string("--r4_texture_idle_seconds=") + (low_memory ? "20" : "45"));
 """))
