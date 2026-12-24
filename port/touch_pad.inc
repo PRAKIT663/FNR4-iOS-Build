@@ -336,6 +336,7 @@ static NSString* R4LayoutPath() {
   [self releaseAll];
   _picked = nil;
   _menuNavigationMode = !_menuNavigationMode;
+  r4_menu_page.store(_menuNavigationMode, std::memory_order_relaxed);
   [self showPicked];
   [self setNeedsLayout];
 }

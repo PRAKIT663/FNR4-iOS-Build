@@ -1,0 +1,92 @@
+#version 450
+// Frame generation of the PES 2018 iOS port by JPCPhone (github.com/jamesmith97/pes2018-ios, GPL-3.0; PES 2017 Recomp by PaulCombal and
+// GuruMachanica). Changed for Round 4: one file, 10-bit output, no football.
+// The frame halfway between the two real ones: the field's vector interpolated to each pixel, the
+// previous frame fetched at -v/2 and the current one at +v/2, the two averaged.
+//
+// Where the two ends disagree, the field is wrong there, and averaging would draw a glove at half strength in two places. Such a pixel takes
+// the previous frame's: what cannot be followed stays whole and moves at the game's own rate.
+//
+// Tried and dropped: choosing among the block vectors round a pixel by how well its two ends agree
+// (on flat grass a wrong vector agrees as well as the right one, and pitch lines and players came
+// apart); a forward search from the previous frame for small objects, put where they are halfway
+// (it found the ball only some of the time, and took texture in the grass for objects).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D prev;
+layout(set = 0, binding = 1) uniform sampler2D cur;
+layout(set = 0, binding = 2) uniform sampler2D field;
+layout(set = 0, binding = 3) uniform sampler2D coarseField;
+layout(set = 0, binding = 4, rgb10_a2) uniform writeonly image2D mid;
+layout(push_constant) uniform Constants
+{
+    ivec2 size;
+    vec2 texel;
+    ivec2 grid;
+    float blockPixels;      // the frame's pixels per fine block
+    float lumaScale;        // the frame's pixels per fine level pixel
+    vec2 coarseTexel;       // 1 / (the coarse field's size in the frame's pixels)
+    float coarseScale;      // the frame's pixels per coarse level pixel
+    float menu;             // 1 in a menu: no motion is trusted, only what stays put is kept
+} pc;
+
+// No motion has to be clearly better than the field's vector: it wins where the interface sits
+// still over a moving picture, and nowhere it would only be a cheaper match of flat grass to flat
+// grass, which wipes out the pitch lines on it.
+const float kStillBias = 0.15;
+// Ends differing by less than the first (sum over RGB) are averaged, by more than the second the
+// previous frame's is taken, and between the two it is a blend of both.
+// Tighter than the pitch needs: on a phone, players' legs and arms landed in the blend band and
+// showed as two half-strength copies; held whole at 30 they read as one player.
+const float kAgree = 0.10, kDisagree = 0.22;
+// The disagreement is judged over a small cross as well as the pixel: a limb's edge rarely
+// disagrees on every pixel, and the ones that happened to agree were averaged into a ghost
+// beside the held limb.
+const float kSpread = 3.0;
+// The fine vector only follows the camera when it is within this many pixels of the coarse one.
+const float kFollowsCamera = 6.0;
+
+vec3 g_a, g_b;
+
+float Try(vec2 centre, vec2 v)
+{
+    const vec3 a = texture(prev, (centre - 0.5 * v) * pc.texel).rgb;
+    const vec3 b = texture(cur, (centre + 0.5 * v) * pc.texel).rgb;
+    g_a = a; g_b = b;
+    const vec3 d = abs(a - b);
+    return d.r + d.g + d.b;
+}
+
+void main()
+{
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, pc.size))) return;
+    const vec2 centre = vec2(p) + 0.5;
+
+    // The fields hold their level's pixels; the scales turn them into the frame's.
+    const vec2 v = pc.menu > 0.5 ? vec2(0.0)
+        : texture(field, centre / pc.blockPixels / vec2(pc.grid)).xy * pc.lumaScale;
+    float best = Try(centre, v);
+    vec3 a = g_a, b = g_b;
+    const float still = Try(centre, vec2(0.0)) + kStillBias;
+    vec2 used = v;
+    if (still < best) { best = still; a = g_a; b = g_b; used = vec2(0.0); }
+    float worst = best;
+    if (pc.menu < 0.5)
+    {
+        worst = max(worst, max(max(Try(centre + vec2(kSpread, 0.0), used), Try(centre - vec2(kSpread, 0.0), used)),
+                               max(Try(centre + vec2(0.0, kSpread), used), Try(centre - vec2(0.0, kSpread), used))));
+    }
+    float hold = smoothstep(kAgree, kDisagree, worst);
+    vec3 held = a;
+
+    const vec2 camera = texture(coarseField, centre * pc.coarseTexel).xy * pc.coarseScale;
+    if (pc.menu < 0.5 && distance(v, camera) < kFollowsCamera)
+    {
+        const float e = Try(centre, camera);
+        const float h = smoothstep(kAgree, kDisagree, e);
+        if (h > hold * 0.5) { hold = max(hold, h); held = g_a; }
+    }
+    vec3 colour = mix(0.5 * (a + b), held, hold);
+
+    imageStore(mid, p, vec4(colour, 1.0));
+}

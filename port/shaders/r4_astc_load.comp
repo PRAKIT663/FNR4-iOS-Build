@@ -1,0 +1,254 @@
+#version 450
+// DXT1, DXT2_3 and DXT4_5 textures written as ASTC 4x4 blocks while they are loaded: iPhones sample ASTC but not DXT, and the fallback was
+// plain RGBA8, four (DXT1: eight) times the size of the original. ASTC 4x4 is 16 bytes a block: a quarter of RGBA8.
+//
+// The re-encoding is the one of the PES 2018 iOS port by JPCPhone (github.com/jamesmith97/pes2018-ios, GPL-3.0; PES 2017 Recomp by PaulCombal
+// and GuruMachanica), runtime/gpu/vulkan/bc_decoder.cpp, moved from the processor to the GPU. Addressing as in Xenia's load shaders (BSD).
+// Built with -DDXT1, -DDXT3 or -DDXT5. 2D and cube textures only.
+layout(local_size_x = 4, local_size_y = 32, local_size_z = 1) in;
+layout(push_constant) uniform Constants {
+  uint flags;            // tiled, 3D, endianness (2 bits), scale
+  uint guest_offset;
+  uint guest_pitch;      // tiled: blocks; linear: bytes
+  uint guest_z_stride;
+  uvec3 size_blocks;
+  uint host_offset;
+  uint host_pitch;
+  uint height_texels;
+} pc;
+layout(set = 1, binding = 0, std430) readonly buffer Source { uvec4 source[]; };
+layout(set = 0, binding = 0, std430) writeonly buffer Dest { uvec4 dest[]; };
+
+#ifdef DXT1
+const uint kBytesLog2 = 3u, kBlocksLog2 = 2u;
+#else
+const uint kBytesLog2 = 4u, kBlocksLog2 = 1u;
+#endif
+
+const uint kTrits[61] = uint[61](0x04020100u, 0x09080605u, 0x1211100Au, 0x18161514u, 0x07031A19u, 0x1B17130Bu, 0x200E0D0Cu, 0x25242221u,
+    0x2A292826u, 0x34323130u, 0x39383635u, 0x2B27233Au, 0x2C3B3733u, 0x41402E2Du, 0x46454442u, 0x504A4948u,
+    0x55545251u, 0x5A595856u, 0x534B4743u, 0x4D4C5B57u, 0x8281804Eu, 0x88868584u, 0x91908A89u, 0x96959492u,
+    0x839A9998u, 0x97938B87u, 0x8E8D8C9Bu, 0xA4A2A1A0u, 0xA9A8A6A5u, 0xB2B1B0AAu, 0xB8B6B5B4u, 0xA7A3BAB9u,
+    0xBBB7B3ABu, 0xC0AEADACu, 0xC5C4C2C1u, 0xCAC9C8C6u, 0xD4D2D1D0u, 0xD9D8D6D5u, 0xCBC7C3DAu, 0xCCDBD7D3u,
+    0x6160CECDu, 0x66656462u, 0x706A6968u, 0x75747271u, 0x7A797876u, 0x736B6763u, 0x6D6C7B77u, 0xE2E1E06Eu,
+    0xE8E6E5E4u, 0xF1F0EAE9u, 0xF6F5F4F2u, 0xE3FAF9F8u, 0xF7F3EBE7u, 0xEEEDECFBu, 0x3C1E1D1Cu, 0x5D5C3E3Du,
+    0x9E9D9C5Eu, 0xDCBEBDBCu, 0x3F1FDEDDu, 0xDFBF9F5Fu, 0x007E7D7Cu);
+const uint kQuantize48[64] = uint[64](0x10000000u, 0x10101010u, 0x20202010u, 0x02022020u, 0x12020202u, 0x12121212u, 0x22222212u, 0x04042222u,
+    0x04040404u, 0x14141414u, 0x24242414u, 0x06062424u, 0x06060606u, 0x16161616u, 0x26262616u, 0x08082626u,
+    0x08080808u, 0x18181818u, 0x28281818u, 0x0A282828u, 0x0A0A0A0Au, 0x1A1A1A1Au, 0x2A2A1A1Au, 0x0C2A2A2Au,
+    0x0C0C0C0Cu, 0x1C1C1C0Cu, 0x2C2C1C1Cu, 0x0E2C2C2Cu, 0x0E0E0E0Eu, 0x1E1E1E0Eu, 0x2E2E1E1Eu, 0x2E2E2E2Eu,
+    0x2F2F2F2Fu, 0x1F1F2F2Fu, 0x0F1F1F1Fu, 0x0F0F0F0Fu, 0x2D2D2D0Fu, 0x1D1D2D2Du, 0x0D1D1D1Du, 0x0D0D0D0Du,
+    0x2B2B2B0Du, 0x1B1B2B2Bu, 0x1B1B1B1Bu, 0x0B0B0B0Bu, 0x2929290Bu, 0x19192929u, 0x19191919u, 0x09090909u,
+    0x27270909u, 0x17272727u, 0x17171717u, 0x07070707u, 0x25250707u, 0x15252525u, 0x15151515u, 0x05050505u,
+    0x23230505u, 0x13232323u, 0x13131313u, 0x03030313u, 0x21210303u, 0x11212121u, 0x11111111u, 0x01010111u);
+
+int Unquantize48(int q) {
+  const int m = q & 15;
+  const int b = (m >> 1) & 1, c = (m >> 2) & 1, d = (m >> 3) & 1;
+  const int a = (m & 1) != 0 ? 0x1FF : 0;
+  const int t = ((q >> 4) * 22 + ((d << 8) | (c << 7) | (b << 6) | (d << 2) | (c << 1) | b)) ^ a;
+  return (a & 0x80) | (t >> 2);
+}
+int Quantize48(int v) { return int((kQuantize48[v >> 2] >> ((v & 3) * 8)) & 255u); }
+uint Trits(ivec3 low, ivec2 high) {
+  const int i = low.x + 3 * low.y + 9 * low.z + 27 * high.x + 81 * high.y;
+  return (kTrits[i >> 2] >> ((i & 3) * 8)) & 255u;
+}
+ivec3 Expand565(uint c) {
+  const ivec3 v = ivec3(c >> 11, c >> 5, c) & ivec3(31, 63, 31);
+  return ivec3((v.x << 3) | (v.x >> 2), (v.y << 2) | (v.y >> 4), (v.z << 3) | (v.z >> 2));
+}
+int Sum(ivec3 v) { return v.x + v.y + v.z; }
+// The sixteen 2-bit weights, one per texel, through a map of four 2-bit entries.
+uint MapWeights(uint indices, uint map) {
+  const uint lo = indices & 0x55555555u, hi = (indices >> 1) & 0x55555555u;
+  const uint is3 = lo & hi, is0 = ~(lo | hi) & 0x55555555u, is1 = lo & ~hi, is2 = hi & ~lo;
+  return is0 * (map & 3u) | is1 * ((map >> 2) & 3u) | is2 * ((map >> 4) & 3u) | is3 * ((map >> 6) & 3u);
+}
+
+// One plane of weights, 8-bit endpoints.
+uvec4 Pack(ivec3 e0, ivec3 e1, uint weights, int alpha) {
+  if (Sum(e1) < Sum(e0)) {
+    const ivec3 t = e0; e0 = e1; e1 = t;
+    weights = ~weights;   // 3 - w
+  }
+  const uvec3 a = uvec3(e0), b = uvec3(e1);
+  uvec4 o;
+  o.x = 0x42u | (alpha < 0 ? 8u << 13 : 12u << 13) | (a.x << 17) | (b.x << 25);
+  o.y = (b.x >> 7) | (a.y << 1) | (b.y << 9) | (a.z << 17) | (b.z << 25);
+  o.z = (b.z >> 7) | (alpha < 0 ? 0u : (uint(alpha) << 1) | (uint(alpha) << 9));
+  o.w = bitfieldReverse(weights);
+  return o;
+}
+uint Spread(uint v) {   // sixteen bits to the even pairs: abcd (2 bits each) to 0a0b0c0d
+  v = (v | (v << 8)) & 0x00FF00FFu;
+  v = (v | (v << 4)) & 0x0F0F0F0Fu;
+  return (v | (v << 2)) & 0x33333333u;
+}
+// Two planes: colour and alpha weights apart, endpoints in 48 steps.
+uvec4 PackDual(ivec3 e0, ivec3 e1, int alpha0, int alpha3, uint weights, uint alpha) {
+  ivec3 q0 = ivec3(Quantize48(e0.x), Quantize48(e0.y), Quantize48(e0.z));
+  ivec3 q1 = ivec3(Quantize48(e1.x), Quantize48(e1.y), Quantize48(e1.z));
+  if (Unquantize48(q1.x) + Unquantize48(q1.y) + Unquantize48(q1.z) <
+      Unquantize48(q0.x) + Unquantize48(q0.y) + Unquantize48(q0.z)) {
+    const ivec3 t = q0; q0 = q1; q1 = t;
+    weights = ~weights;
+  }
+  const ivec2 qa = ivec2(Quantize48(alpha0), Quantize48(alpha3));
+  // Order: r0 r1 g0 g1 b0 | b1 a0 a1
+  const uint t1 = Trits(ivec3(q0.x, q1.x, q0.y) >> 4, ivec2(q1.y, q0.z) >> 4);
+  const uint t2 = Trits(ivec3(q1.z, qa.x, qa.y) >> 4, ivec2(0));
+  const uint g1 = uint(q0.x & 15) | ((t1 & 3u) << 4) | (uint(q1.x & 15) << 6) | (((t1 >> 2) & 3u) << 10) |
+                  (uint(q0.y & 15) << 12) | (((t1 >> 4) & 1u) << 16) | (uint(q1.y & 15) << 17) |
+                  (((t1 >> 5) & 3u) << 21) | (uint(q0.z & 15) << 23) | (((t1 >> 7) & 1u) << 27);
+  const uint g2 = uint(q1.z & 15) | ((t2 & 3u) << 4) | (uint(qa.x & 15) << 6) | (((t2 >> 2) & 3u) << 10) |
+                  (uint(qa.y & 15) << 12) | (((t2 >> 4) & 1u) << 16);
+  uvec4 o;
+  o.x = 0x442u | (12u << 13) | (g1 << 17);
+  o.y = (g1 >> 15) | (g2 << 13) | (3u << 30);
+  const uint lo = Spread(weights & 0xFFFFu) | (Spread(alpha & 0xFFFFu) << 2);
+  const uint hi = Spread(weights >> 16) | (Spread(alpha >> 16) << 2);
+  o.z = bitfieldReverse(hi);
+  o.w = bitfieldReverse(lo);
+  return o;
+}
+
+const int kLevels[4] = int[4](0, 21, 43, 64);
+
+#ifdef DXT1
+uvec4 Transcode(uvec2 block) {
+  const uint c0 = block.x & 0xFFFFu, c1 = block.x >> 16, indices = block.y;
+  ivec3 e0 = Expand565(c0), e1 = Expand565(c1);
+  const uint low = indices & 0x55555555u, high = (indices >> 1) & 0x55555555u;
+  const uint clear = c0 <= c1 ? low & high : 0u;       // transparent texels
+  const bool middle = (high & ~low) != 0u;             // any texel on the third colour
+  uint map;
+  bool dual = clear != 0u;
+  if (c0 > c1) {
+    map = 0u | (3u << 2) | (1u << 4) | (2u << 6);
+  } else if (c0 == c1) {
+    map = 0u;
+  } else if (!middle) {
+    map = 0u | (3u << 2) | (1u << 4);
+  } else {
+    // c0, halfway, c1 want equal steps: move one end of the line out so they land on three of its four weights.
+    const ivec3 d = e1 - e0;
+    const ivec3 s = ivec3(d.x >= 0 ? 1 : -1, d.y >= 0 ? 1 : -1, d.z >= 0 ? 1 : -1);
+    const ivec3 far_end = e0 + (3 * d + s) / 2, near_end = e0 - (d + s) / 2;
+    const ivec3 a1 = clamp(far_end, 0, 255), b0 = clamp(near_end, 0, 255);
+    if (a1 == far_end) {
+      e1 = a1;
+      map = 0u | (2u << 2) | (1u << 4);
+    } else if (b0 == near_end) {
+      e0 = b0;
+      map = 1u | (3u << 2) | (2u << 4) | (1u << 6);
+    } else {
+      // Neither fits: the best of the three lines.
+      const ivec3 target[3] = ivec3[3](e0, (e0 + e1) / 2, e1);
+      const ivec3 from[3] = ivec3[3](e0, e0, b0), to[3] = ivec3[3](e1, a1, e1);
+      int best = 1 << 30, pick = 0;
+      ivec3 best_map = ivec3(0, 1, 3);
+      for (int p = 0; p < 3; ++p) {
+        int worst = 0;
+        ivec3 chosen = ivec3(0);
+        for (int t = 0; t < 3; ++t) {
+          int least = 1 << 30;
+          for (int w = 0; w < 4; ++w) {
+            const ivec3 off = abs(((from[p] * (64 - kLevels[w]) + to[p] * kLevels[w] + 32) >> 6) - target[t]);
+            const int error = max(off.x, max(off.y, off.z));
+            if (error < least) { least = error; chosen[t] = w; }
+          }
+          worst = max(worst, least);
+        }
+        if (worst < best) { best = worst; pick = p; best_map = chosen; }
+      }
+      e0 = from[pick];
+      e1 = to[pick];
+      map = uint(best_map.x) | (uint(best_map.z) << 2) | (uint(best_map.y) << 4);
+      dual = true;
+    }
+  }
+  uint weights = MapWeights(indices, map);
+  if (!dual) return Pack(e0, e1, weights, -1);
+  const uint clear_mask = clear * 3u;
+  weights &= ~clear_mask;
+  if (Sum(e0) > Sum(e1)) weights |= clear_mask;        // a transparent texel takes the darker end
+  return PackDual(e0, e1, 255, 0, weights, clear_mask);
+}
+#else
+uvec4 Transcode(uvec4 block) {
+  int alpha[16];
+  int lo = 255, hi = 0;
+#ifdef DXT5
+  const int a0 = int(block.x & 255u), a1 = int((block.x >> 8) & 255u);
+  const uint low_bits = (block.x >> 16) | (block.y << 16), high_bits = block.y >> 8;   // 24 bits each
+#endif
+  for (int i = 0; i < 16; ++i) {
+#ifdef DXT5
+    const int k = int(((i < 8 ? low_bits : high_bits) >> ((i & 7) * 3)) & 7u);
+    int a;
+    if (k == 0) a = a0;
+    else if (k == 1) a = a1;
+    else if (a0 > a1) a = ((8 - k) * a0 + (k - 1) * a1) / 7;
+    else if (k == 6) a = 0;
+    else if (k == 7) a = 255;
+    else a = ((6 - k) * a0 + (k - 1) * a1) / 5;
+#else
+    const int a = int(((i < 8 ? block.x : block.y) >> ((i & 7) * 4)) & 15u) * 17;
+#endif
+    alpha[i] = a;
+    lo = min(lo, a);
+    hi = max(hi, a);
+  }
+  const ivec3 e0 = Expand565(block.z & 0xFFFFu), e1 = Expand565(block.z >> 16);
+  const uint weights = MapWeights(block.w, 0u | (3u << 2) | (1u << 4) | (2u << 6));
+  if (lo == hi) return Pack(e0, e1, weights, lo);
+  const int real_lo = Unquantize48(Quantize48(lo)), real_hi = Unquantize48(Quantize48(hi));
+  uint alpha_weights = 0u;
+  for (int i = 0; i < 16; ++i) {
+    int least = 1 << 30;
+    uint pick = 0u;
+    for (int w = 0; w < 4; ++w) {
+      const int error = abs(((real_lo * (64 - kLevels[w]) + real_hi * kLevels[w] + 32) >> 6) - alpha[i]);
+      if (error < least) { least = error; pick = uint(w); }
+    }
+    alpha_weights |= pick << (2 * i);
+  }
+  return PackDual(e0, e1, real_lo, real_hi, weights, alpha_weights);
+}
+#endif
+
+uvec4 Swap(uvec4 v, uint endian) {
+  if (endian == 1u || endian == 2u) v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+  if (endian == 2u || endian == 3u) v = (v << 16) | (v >> 16);
+  return v;
+}
+
+void main() {
+  const uvec2 at = uvec2(gl_GlobalInvocationID.x << kBlocksLog2, gl_GlobalInvocationID.y);
+  if (at.x >= pc.size_blocks.x || at.y >= pc.size_blocks.y) return;
+  const int x = int(at.x), y = int(at.y), z = int(gl_GlobalInvocationID.z);
+  const bool tiled = (pc.flags & 1u) != 0u;
+  int offset;
+  if (tiled) {
+    const int macro = ((x >> 5) + (y >> 5) * int(pc.guest_pitch >> 5)) << (kBytesLog2 + 7u);
+    const int micro = ((x & 7) + ((y & 14) << 2)) << kBytesLog2;
+    const int o = macro + ((micro & ~15) << 1) + (micro & 15) + ((y & 1) << 4);
+    offset = ((o & ~511) << 3) + ((y & 16) << 7) + ((o & 448) << 2) + (((((y & 8) >> 2) + (x >> 3)) & 3) << 6) + (o & 63);
+  } else {
+    offset = (x << kBytesLog2) + (z * int(pc.guest_z_stride) + y) * int(pc.guest_pitch);
+  }
+  const uint from = (pc.guest_offset + uint(offset)) >> 4;
+  const uint endian = (pc.flags >> 2) & 3u;
+  const uvec4 first = Swap(source[from], endian), second = Swap(source[from + (tiled ? 2u : 1u)], endian);
+  const uint to = (pc.host_offset + (at.x << 4) + (gl_GlobalInvocationID.z * pc.size_blocks.y + at.y) * pc.host_pitch) >> 4;
+#ifdef DXT1
+  dest[to] = Transcode(first.xy);
+  dest[to + 1u] = Transcode(first.zw);
+  dest[to + 2u] = Transcode(second.xy);
+  dest[to + 3u] = Transcode(second.zw);
+#else
+  dest[to] = Transcode(first);
+  dest[to + 1u] = Transcode(second);
+#endif
+}

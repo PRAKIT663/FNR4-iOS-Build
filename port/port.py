@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.10.1")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.11.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -942,7 +942,9 @@ if "#include <algorithm>" not in t: p.write_text("#include <algorithm>\n" + t, e
 # 7m. The scene itself below 720p (port/patch_ios_r4_scene_scale.py).
 shutil.copy(here / "patch_ios_r4_scene_scale.py", base / "tools/ios/patch_ios_r4_scene_scale.py")
 shutil.copy(here / "patch_ios_r4_stereo.py", base / "tools/ios/patch_ios_r4_stereo.py")
-edit("tools/ios/prepare_sdk.py", ('    "patch_ios_capture_trace",\n', '    "patch_ios_capture_trace",\n    "patch_ios_r4_scene_scale",\n    "patch_ios_r4_stereo",\n'))
+for f in ("patch_ios_r4_framegen.py", "patch_ios_r4_textures.py", "R4Framegen.h", "r4_shaders.h"):
+    shutil.copy(here / f, base / "tools/ios" / f)
+edit("tools/ios/prepare_sdk.py", ('    "patch_ios_capture_trace",\n', '    "patch_ios_capture_trace",\n    "patch_ios_r4_scene_scale",\n    "patch_ios_r4_stereo",\n    "patch_ios_r4_framegen",\n    "patch_ios_r4_textures",\n'))
 edit("ios/src/launcher.mm",
      ("""    args.push_back(std::string("--ios_display_preset=")""", """    args.push_back(std::string("--r4_scene_sixteenths=") + std::to_string(scale.doubleValue < 1.0 ? int(scale.doubleValue * 16.0 + 0.5) : 16));
     args.push_back(std::string("--ios_display_preset=")"""))
@@ -1109,6 +1111,42 @@ edit("ios/src/ios_main.mm",
   SetArgument(args, "--texture_cache_memory_limit_hard=1024");
   SetArgument(args, "--texture_cache_memory_limit_render_to_texture=256");
 """, ""))
+# 14. After the PES 2018 port by JPCPhone (GPL-3.0): made pictures, textures kept as ASTC and let go when idle, a smaller scene in the heat.
+edit("ios/src/launcher.mm",
+     ("""           {@"fast_submit", OptionType::kSwitch,""", """           {@"frame_generation", OptionType::kSwitch, @"สร้างภาพแทรกระหว่างเฟรม",
+            @"การ์ดจอวาดภาพเพิ่มระหว่างเฟรมจริง ภาพดูลื่นขึ้นตอนเกมได้ต่ำกว่า 45 FPS ปุ่มตอบช้าลงราว 0.02 วินาที ถ้าขอบภาพเพี้ยนให้ปิด",
+            @"true"},
+           {@"auto_size", OptionType::kSwitch, @"เครื่องร้อนแล้วลดความละเอียดเอง",
+            @"ลดเฉพาะฉาก 3 มิติเมื่อเครื่องร้อนจัด พอเย็นลงค่อยปรับกลับทีละขั้น ไม่มีผลกับ 2x",
+            @"true"},
+           {@"fast_submit", OptionType::kSwitch,"""),
+     ("""           {@"low_memory", OptionType::kSwitch,""", """           {@"compress_textures", OptionType::kSwitch, @"บีบภาพพื้นผิว",
+            @"ภาพพื้นผิวส่วนใหญ่ใช้แรมเหลือราว 1 ใน 4 สีเกือบเหมือนเดิม ถ้าภาพเพี้ยนให้ปิด",
+            @"true"},
+           {@"low_memory", OptionType::kSwitch,"""),
+     ("""  if (low_memory) tc_int = 256;
+""", """  if (low_memory) tc_int = 256;
+  const auto on = [&](NSString* key) { return !s[key] || [s[key] boolValue]; };
+  args.push_back(std::string("--r4_frame_generation=") + (on(@"frame_generation") ? "true" : "false"));
+  args.push_back(std::string("--r4_auto_size=") + (on(@"auto_size") ? "true" : "false"));
+  args.push_back(std::string("--r4_astc_textures=") + (on(@"compress_textures") ? "true" : "false"));
+  args.push_back(std::string("--r4_texture_idle_seconds=") + (low_memory ? "20" : "45"));
+"""))
+edit("ios/src/lifecycle.mm",
+     ("""void Install(std::function<void()> pause, std::function<void()> resume) {
+""", """void Install(std::function<void()> pause, std::function<void()> resume) {
+  // How hot the phone is, for the scene's size (patch_ios_r4_scene_scale.py).
+  r4_thermal_state.store(int(NSProcessInfo.processInfo.thermalState), std::memory_order_relaxed);
+  [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoThermalStateDidChangeNotification
+                                                  object:nil
+                                                   queue:nil
+                                              usingBlock:^(NSNotification*) {
+                                                r4_thermal_state.store(int(NSProcessInfo.processInfo.thermalState), std::memory_order_relaxed);
+                                              }];
+"""),
+     ("#include \"lifecycle.h\"\n", "#include \"lifecycle.h\"\n#include <atomic>\nextern std::atomic<int> r4_thermal_state;  // the SDK's vulkan_presenter.cpp\n"))
+edit("ios/src/touch_controls.mm",
+     ('#include "touch_controls.h"\n', '#include "touch_controls.h"\n#include <atomic>\nextern std::atomic<bool> r4_menu_page;  // the SDK\'s vulkan_presenter.cpp\n'))
 if unused: sys.exit(f"thai.tsv: not in the app: {sorted(unused)}")
 
 # 8. Own icon.

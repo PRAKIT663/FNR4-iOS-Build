@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Round 4: the 3D scene drawn below 720p (cvar r4_scene_sixteenths: 16 = 1280x720, 12 = 960x540, 10 = 800x450, 8 = 640x360, 6 = 480x270).
+With r4_auto_size the size also goes down while the phone is hot and comes back, a step every 10 s, once it is cooler; it changes only between
+pictures. The thermal rule (a share of the way from the chosen size to the smallest) is that of the PES 2018 port by JPCPhone
+(github.com/jamesmith97/pes2018-ios, GPL-3.0), runtime/gpu/vulkan/dynamic_scale.h.
 
 Copied into tools/ios by port.py and applied last.
 
@@ -41,7 +44,7 @@ REXCVAR_DEFINE_BOOL(gpu_sin_msaa, false, "GPU",'''),
     DumpPipelineKey()''',
      '''      // it at most once. Depth buffers have an additional stencil SRV.
       uint32_t is_depth : 1;
-      uint32_t r4_scaled : 1;
+      uint32_t r4_sixteenths : 5;  // 0: not stretched
     };
 
     DumpPipelineKey()'''),
@@ -54,20 +57,52 @@ REXCVAR_DEFINE_BOOL(gpu_sin_msaa, false, "GPU",'''),
     };
     DumpPitches()'''),
 
+    (RT, "headers", "#include <algorithm>\n", "#include <algorithm>\n#include <atomic>\n#include <chrono>\n"),
     (RT, "when the scene is small",
      '''namespace rex::graphics::vulkan {
 ''',
      '''REXCVAR_DEFINE_INT32(r4_scene_sixteenths, 16, "GPU",
                      "Round 4: size of the 3D scene in sixteenths of 1280x720 (16, 12, 10, 8 or 6)");
+REXCVAR_DEFINE_BOOL(r4_auto_size, true, "GPU",
+                    "Round 4: a smaller 3D scene while the phone is hot, the chosen size again once it is cooler");
 extern "C" uint32_t r4_guest_msaa;  // src/graphics/command_processor.cpp
+#if REX_PLATFORM_IOS
+extern std::atomic<int> r4_thermal_state;  // vulkan_presenter.cpp; 0 nominal to 3 critical, set by the app
+#else
+static std::atomic<int> r4_thermal_state{0};
+#endif
+static uint32_t r4_live_size = 0;  // command processor only
+
+// Between two pictures: the size the next one is drawn at.
+void R4SceneSizeAtSwap() {
+  static auto next_step_up = std::chrono::steady_clock::now();
+  const int chosen = std::clamp(REXCVAR_GET(r4_scene_sixteenths), 6, 16);
+  int target = chosen;
+  const int heat = REXCVAR_GET(r4_auto_size) ? std::clamp(r4_thermal_state.load(std::memory_order_relaxed), 0, 3) : 0;
+  if (heat >= 2) target = chosen - ((chosen - 6) * (heat == 2 ? 2 : 4) + 3) / 4;
+  const int live = r4_live_size ? int(r4_live_size) : chosen;
+  const auto now = std::chrono::steady_clock::now();
+  int next = live;
+  if (live > target) {
+    next = target;
+  } else if (live < target && now >= next_step_up) {
+    next = live + 1;
+  }
+  if (next != live) {
+    next_step_up = now + std::chrono::seconds(10);
+    REXGPU_INFO("[R4-HEAT] scene {}x{} (chosen {}x{}), thermal state {}", next * 80, next * 45, chosen * 80,
+                chosen * 45, heat);
+  }
+  r4_live_size = uint32_t(next);
+}
 
 // Sixteenths for the pass the registers describe: less than 16 only for the scene.
 uint32_t R4SceneSixteenths(const rex::graphics::RegisterFile& regs) {
-  const int32_t size = REXCVAR_GET(r4_scene_sixteenths);
-  if ((size != 12 && size != 10 && size != 8 && size != 6) || r4_guest_msaa != 2) return 16;
+  const uint32_t size = r4_live_size;
+  if (size < 6 || size >= 16 || r4_guest_msaa != 2) return 16;
   const auto surface = regs.Get<rex::graphics::reg::RB_SURFACE_INFO>();
   return surface.surface_pitch == 1280 && surface.msaa_samples == rex::graphics::xenos::MsaaSamples::k1X
-             ? uint32_t(size)
+             ? size
              : 16;
 }
 
@@ -80,8 +115,8 @@ namespace rex::graphics::vulkan {
      '''  // LOCAL PATCH - Round 4: the scene is in the top left part of the source.
   spv::Id r4_last_x = spv::NoResult, r4_last_y = spv::NoResult;
   spv::Id r4_full_x = source_pixel_x, r4_full_y = source_pixel_y;
-  const uint32_t r4_sixteenths = uint32_t(REXCVAR_GET(r4_scene_sixteenths));
-  if (key.r4_scaled) {
+  const uint32_t r4_sixteenths = key.r4_sixteenths;
+  if (key.r4_sixteenths) {
     const auto r4_nearest = [&](spv::Id full, spv::Id last) {
       return builder.createBinBuiltinCall(
           type_uint, ext_inst_glsl_std_450, GLSLstd450UMin,
@@ -120,7 +155,7 @@ namespace rex::graphics::vulkan {
      '''  const bool source_color_16_is_float =
       !key.is_depth && IsColor16FormatFloatLike(key.GetColorFormat());
 ''',
-     '''  if (key.r4_scaled && !key.is_depth && !source_is_uint) {
+     '''  if (key.r4_sixteenths && !key.is_depth && !source_is_uint) {
     // LOCAL PATCH - Round 4: four fetches around the small coordinate.
     const spv::Id r4_float4 = builder.makeVectorType(type_float, 4);
     spv::Id r4_low[2], r4_high[2], r4_weight[2];
@@ -174,15 +209,16 @@ namespace rex::graphics::vulkan {
     dump_invocations_.emplace_back(rectangle, pipeline_key);
 ''',
      '''    pipeline_key.is_depth = rt_key.is_depth;
-    pipeline_key.r4_scaled = rt_key.msaa_samples == xenos::MsaaSamples::k1X && !IsDrawResolutionScaled() &&
-                             R4SceneSixteenths(register_file()) < 16;
+    const uint32_t r4_size = R4SceneSixteenths(register_file());
+    pipeline_key.r4_sixteenths =
+        rt_key.msaa_samples == xenos::MsaaSamples::k1X && !IsDrawResolutionScaled() && r4_size < 16 ? r4_size : 0;
     dump_invocations_.emplace_back(rectangle, pipeline_key);
 '''),
     (RT, "tell it how many rows there are",
      '''    pitches.source_pitch = rt_key.GetPitchTiles();
 ''',
      '''    pitches.source_pitch = rt_key.GetPitchTiles();
-    if (pipeline_key.r4_scaled) {
+    if (pipeline_key.r4_sixteenths) {
       const uint32_t skipped = dump_base > rt_key.base_tiles
                                    ? (dump_base - rt_key.base_tiles) / std::max(1u, uint32_t(rt_key.GetPitchTiles()))
                                    : 0;
@@ -198,12 +234,21 @@ namespace {
 
 // glslang default''',
      '''uint32_t R4SceneSixteenths(const rex::graphics::RegisterFile& regs);  // render_target_cache.cpp
+void R4SceneSizeAtSwap();
 
 namespace rex::graphics::vulkan {
 
 namespace {
 
 // glslang default'''),
+    (VK, "between two pictures",
+     '''                                       uint32_t frontbuffer_height) {
+  SCOPE_profile_cpu_f("gpu");
+''',
+     '''                                       uint32_t frontbuffer_height) {
+  SCOPE_profile_cpu_f("gpu");
+  R4SceneSizeAtSwap();
+'''),
     (VK, "smaller viewport",
      '''    viewport.height = float(viewport_info.xy_extent[1]);
   } else {
