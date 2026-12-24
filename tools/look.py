@@ -37,6 +37,9 @@ def touched(part):
     return got
 refs = {a: touched(p) for a, p in funcs.items()}
 roots, head = set(), []
+by_addr = collections.defaultdict(list)
+for a, r in refs.items():
+    for t in {t for op, t in r if op == "addr"}: by_addr[t].append(a)
 for x in sys.argv[5:]:
     if x[0] == "@":
         g = int(x[1:], 16)
@@ -44,6 +47,15 @@ for x in sys.argv[5:]:
             ops = sorted({op for op, t in r if t == g})
             if ops: head.append(f"// GLOBAL {g:08X} {a:08X} {' '.join(ops)}")
             if any(op.startswith("st") or op == "addr" for op in ops): roots.add(a)
+    elif x[0] == "~":  # every function whose text matches (imports: ~XMA)
+        hit = [a for a, p in funcs.items() if re.search(x[1:], p)]
+        head.append(f"// MATCH {x[1:]}: " + " ".join(f"{a:08X}" for a in hit)); roots.update(hit)
+    elif x[0] == "=":  # list the strings of the image that match, with the functions that load their address
+        img = Path("image.bin").read_bytes()
+        for m in re.finditer(rb"[\x20-\x7e]{4,}", img):
+            if re.search(x[1:].encode(), m[0], re.I):
+                t = m.start() + 0x82000000
+                head.append(f"// TEXT {t:08X} {m[0][:100].decode()} | " + " ".join(f"{a:08X}" for a in by_addr.get(t, ())))
     else: roots.add(starts[bisect.bisect_right(starts, int(x, 16)) - 1])
 want = dict.fromkeys(roots, "root")
 for step, table, name in ((up, callers, "caller"), (down, calls, "callee")):

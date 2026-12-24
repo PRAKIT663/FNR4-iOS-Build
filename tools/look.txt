@@ -1,2 +1,2 @@
-# levels of callers, levels of callees, addresses (@ = a global: the functions that write it)
-4 2 @83029738
+# levels of callers, levels of callees, addresses (@ = a global: the functions that write it; ~ = text; = = strings)
+2 1 ~__imp__XMA ~__imp__XAudio =music =crowd =pause =stream =aems =duck
