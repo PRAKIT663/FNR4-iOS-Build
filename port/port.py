@@ -25,7 +25,7 @@ edit("ios/CMakeLists.txt",
      ("    ${FNC_REPO}/src/fnc_settings_menu.cpp\n", ""),
      ('set(FNC_BUNDLE_ID "com.recomp.fncreborn.ios"', 'set(FNC_BUNDLE_ID "com.prakit663.fnr4"'),
      ('set(FNC_DISPLAY_NAME "Fight Night Champion")', 'set(FNC_DISPLAY_NAME "FNR4 Test")'),
-     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.9.3")'),
+     ('set(FNC_VERSION "1.0.17")', 'set(FNC_VERSION "0.10.0")'),
      ('set(FNC_VERSION_CODE "17")', 'set(FNC_VERSION_CODE "1")'),
      ('    MEDIA_ID="2DC50868"\n', ''),
      ('set(FNC_JOBS_RECOMP "2"', 'set(FNC_JOBS_RECOMP "3"'))
@@ -990,6 +990,100 @@ edit("ios/src/launcher.mm",
 # Opening the app writes a new one-line log; do not let that push out the log of the last fight.
 edit("ios/src/ios_main.mm", ("  if (ec || bytes == 0) return;\n  fs::rename(current, logs / \"fnc.previous.log\", ec);",
                              "  if (ec || bytes < 4096) return;\n  fs::rename(current, logs / \"fnc.previous.log\", ec);"))
+# 8. Output size below the screen's own: black picture. MoltenVK calls a swapchain optimal only when the drawable is exactly the layer's points
+# times its scale, rounded; the preset asked for an even width (1172 for 1170.69), so every picture was "suboptimal" and the swapchain was
+# made again each time. The size is now what the layer itself gives.
+edit("ios/src/lifecycle.mm",
+     ("""  g_preset_drawable_w.store(target_w, std::memory_order_relaxed);""", """  if (preset != "retina") {
+    const CGSize points = screen.bounds.size;
+    const CGFloat high = std::min(points.width, points.height), wide = std::max(points.width, points.height);
+    scale = high > 0 ? CGFloat(target_h) / high : native_scale;
+    CGSize size = metalLayer.bounds.size;
+    if (size.width < 1 || size.height < 1 || size.width < size.height) size = CGSizeMake(wide, high);
+    target_w = uint32_t(std::lrint(size.width * scale));
+    target_h = uint32_t(std::lrint(size.height * scale));
+  }
+
+  g_preset_drawable_w.store(target_w, std::memory_order_relaxed);"""))
+# 9. No vibration at all: the launcher's switch was never read.
+edit("ios/src/ios_haptics.mm", ("  return g_ios_haptics_enabled.load(std::memory_order_relaxed) && REXCVAR_GET(ios_haptics);", "  return false;"))
+edit("ios/src/ios_main.mm", ("    IOSHaptics_Init(true);", "    IOSHaptics_Init(false);"))
+edit("ios/src/launcher.mm",
+     ("""           {@"haptics", OptionType::kSwitch, @"สั่นเมื่อโดนหมัด",
+            @"เครื่องสั่นตอนชก การ์ด และโดนน็อก",
+            @"true"},
+""", ""),
+# 10. The pad (touch_pad.inc): six punch buttons or the flick pad, a menu page, and every button can be moved and resized.
+     ("""            @"แบบปุ่มไม่ต้องตั้งอะไรในเกม แต่ในเมนูเกมต้องแตะ RING MODE ให้เป็น MENU NAV ก่อนถึงจะกด A และ B ได้",
+            @"0",
+            {{@"ปัดออกหมัด", @"0"},
+             {@"ปุ่มออกหมัด + สติ๊กเดิน", @"1"},
+             {@"ปุ่มล้วน", @"2"}}},""", """            @"6 ปุ่ม: แถวซ้ายคือมือซ้าย แถวขวาคือมือขวา บนตรง กลางฮุก ล่างเสย",
+            @"6",
+            {{@"ปุ่มหมัด 6 ปุ่ม (ง่ายสุด)", @"6"},
+             {@"ปัดออกหมัด", @"0"}}},"""),
+     ("""@"เปิดหน้าแก้ผังปุ่ม",""", """@"ลากปุ่มเพื่อย้าย ปรับขนาดและความชัดได้ ในเกมกดปุ่ม ปรับปุ่ม ด้านบนได้เหมือนกัน","""),
+     ("""  if (NSString* old = dict[@"scene_size"]) {""", """  if ([dict[@"settings_version"] intValue] < 13) {   // the new pad
+    dict[@"settings_version"] = @"13";
+    dict[@"boxing_style"] = @"6";
+    [dict removeObjectForKey:@"haptics"];
+    WriteSettings(documents, dict);
+  }
+  if (NSString* old = dict[@"scene_size"]) {"""))
+p = base / "ios/src/touch_controls.mm"; t = p.read_text(encoding="utf-8")
+def cut(t, a, b, new):
+    if t.count(a) != 1 or t.count(b) != 1: sys.exit(f"touch_controls.mm: {a!r} {t.count(a)}, {b!r} {t.count(b)}")
+    return t[:t.index(a)] + new + t[t.index(b):]
+t = cut(t, "#pragma mark - Glassmorphic Button View", "#pragma mark - Analog Thumbstick View", "")
+t = cut(t, "#pragma mark - Main Overlay Container", "@interface R4EdgeMask : UIView", (here / "touch_pad.inc").read_text(encoding="utf-8"))
+t = cut(t, "UIViewController* MakeLayoutEditor() {", "#endif\n\n}  // namespace fnc::touch", """UIViewController* MakeLayoutEditor() {
+  R4LayoutController* editor = [[R4LayoutController alloc] init];
+  editor.modalPresentationStyle = UIModalPresentationFullScreen;
+  return editor;
+}
+""")
+for old, new in (("  UIImpactFeedbackGenerator* _edgeHaptic;\n", ""),
+                 ("    _edgeHaptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];\n", ""),
+                 ("      [_edgeHaptic impactOccurredWithIntensity:0.65];\n", ""),
+                 ("@property(nonatomic, assign) BOOL isFspcPunchStick;\n@end", "@property(nonatomic, assign) BOOL isFspcPunchStick;\n- (void)resetStick;\n@end"),
+                 ("static int g_boxing_style = 0;", "static int g_boxing_style = 6;")):
+    if t.count(old) != 1: sys.exit(f"touch_controls.mm: {old!r} {t.count(old)}")
+    t = t.replace(old, new)
+if "UIImpactFeedbackGenerator" in t: sys.exit("touch_controls.mm still vibrates")
+p.write_text(t, encoding="utf-8")
+# 11. Activation (the owner's issuer and code system, own keychain service), asked for at "เล่น"; NarutoIssuer.h is made by the workflow.
+shutil.copy(here / "R4Activation.h", base / "ios/src/R4Activation.h")
+for f in ("r4-activation.png", "r4-cover.jpg"): shutil.copy(here / "brand" / f, base / "ios/resources" / f)
+edit("ios/CMakeLists.txt",
+     ('    "-framework PhotosUI"\n', '    "-framework PhotosUI"\n    "-framework Security"\n'),
+     ('    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_title_icon_src}" "${_app}/title_icon_64x64.png"\n',
+      '    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_title_icon_src}" "${_app}/title_icon_64x64.png"\n'
+      '    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/resources/r4-activation.png" "${_app}/r4-activation.png"\n'
+      '    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/resources/r4-cover.jpg" "${_app}/r4-cover.jpg"\n'))
+edit("ios/src/launcher.mm",
+     ('#include "touch_controls.h"\n', '#include "touch_controls.h"\n#import "R4Activation.h"\n'),
+     ("""    if (fs::exists(_selectedSource, ec)) {
+      if (_done) _done(_selectedSource);
+      return;
+    }""", """    if (fs::exists(_selectedSource, ec)) {
+      static bool asking = false;
+      if (asking) return;
+      asking = true;
+      NRActivate(self, ^{
+        asking = false;
+        if (self->_done) self->_done(self->_selectedSource);
+      });
+      return;
+    }"""),
+# 12. The app's own cover until the player picks a picture.
+     ("""  const CGFloat coverHeight = cover ? 170 : 0;""", """  const BOOL ownCover = cover == nil;
+  if (ownCover) cover = [UIImage imageWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"r4-cover" ofType:@"jpg"]];
+  const CGFloat coverHeight = cover ? 170 : 0;"""),
+     ("""    view.contentMode = UIViewContentModeScaleAspectFit;
+    view.translatesAutoresizingMaskIntoConstraints = NO;""", """    view.contentMode = ownCover ? UIViewContentModeScaleAspectFill : UIViewContentModeScaleAspectFit;
+    view.clipsToBounds = YES;
+    view.layer.cornerRadius = ownCover ? 16 : 0;
+    view.translatesAutoresizingMaskIntoConstraints = NO;"""))
 if unused: sys.exit(f"thai.tsv: not in the app: {sorted(unused)}")
 
 # 8. Own icon.

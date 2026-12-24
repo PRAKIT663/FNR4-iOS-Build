@@ -49,6 +49,17 @@ jobs:
           cd source
           git apply ../mine/port/stability.patch
           python3 ../mine/port/port.py . ../r4 ../mine/port
+          # The public key of the owner's activation issuer (the one his other apps use).
+          curl --fail --silent --show-error --proto '=https' --max-time 30 --retry 3 'https://dragon-ball-activation.fcprakit02443.workers.dev/naruto/offline/public-key' > "$RUNNER_TEMP/issuer.json"
+          python3 - "$RUNNER_TEMP/issuer.json" <<'PY'
+          import base64, json, sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_text())
+          raw = base64.b64decode(data["publicKey"], validate=True)
+          if data.get("game") != "naruto-storm-4-a16" or len(raw) != 65 or raw[0] != 4:
+              raise SystemExit("Invalid issuer key")
+          Path("ios/src/NarutoIssuer.h").write_text('#define NR_PUBLIC_KEY @"%s"\n' % base64.b64encode(raw).decode())
+          PY
           rm -rf generated gen.tar.gz
       - name: Prepare the ReXGlue SDK for iOS
         run: |
@@ -58,6 +69,16 @@ jobs:
           grep -c "R4-MISSING" ../rexglue-sdk-ios/src/system/function_dispatcher.cpp
           grep -c "R4-STACK" ../rexglue-sdk-ios/src/system/xmemory.cpp
           grep -c "R4-IO" ../rexglue-sdk-ios/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+      - name: Do the app's screens compile?
+        run: |
+          set -uo pipefail
+          S="$PWD/rexglue-sdk-ios"; T="$S/thirdparty"; cd source/ios/src; bad=0
+          for f in touch_controls.mm launcher.mm lifecycle.mm ios_haptics.mm; do
+            xcrun --sdk iphoneos clang++ -fsyntax-only -w -ferror-limit=0 -std=c++23 -fobjc-arc -target arm64-apple-ios16.1 -I. -I"$S/include" -I"$T/fmt/include" -I"$T/spdlog/include" -I"$T/sdl3/include" -I"$T/tomlplusplus/include" -I"$T/utfcpp/source" -DSPDLOG_FMT_EXTERNAL "$f" 2> "$RUNNER_TEMP/$f.txt" || true
+            echo "$f: $(grep -c 'error:' "$RUNNER_TEMP/$f.txt") errors"; grep 'fatal error' "$RUNNER_TEMP/$f.txt" | head -3
+            grep -E '^(\./)?(touch_controls\.mm|launcher\.mm|lifecycle\.mm|ios_haptics\.mm|R4Activation\.h):.*error:' "$RUNNER_TEMP/$f.txt" | grep -v "file not found" | head -20 | grep . && bad=1
+          done
+          exit $bad
       - name: Disc image and translation
         env: {GAME_URL: '${{ secrets.GAME_URL }}', GH_TOKEN: '${{ github.token }}'}
         run: |
@@ -128,8 +149,10 @@ jobs:
               print("frameworks:", sorted({n[len(root) + 11:].split("/")[0] for n in names if n.startswith(root + "Frameworks/")} - {""}))
               exe = z.read(root + p["CFBundleExecutable"])
               print("executable MB:", len(exe) >> 20)
-              for need in (b"[R4-DLC]", b"45410894"):
+              for need in (b"[R4-DLC]", b"45410894", b"FightNight4/offline/v1", b"touch_layout.json"):
                   if need not in exe: raise SystemExit(f"missing in the executable: {need}")
+              for need in ("r4-cover.jpg", "r4-activation.png"):
+                  if root + need not in names: raise SystemExit(f"missing in the app: {need}")
               bad = [n for n in names if n.lower().endswith((".xex", ".iso", ".big"))]
               if bad: raise SystemExit(f"game files in the IPA: {bad}")
           pw = os.environ["ARTIFACT_PASSWORD"].encode()
