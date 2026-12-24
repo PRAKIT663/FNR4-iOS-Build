@@ -48,7 +48,7 @@ for x in sys.argv[5:]:
             if ops: head.append(f"// GLOBAL {g:08X} {a:08X} {' '.join(ops)}")
             if any(op.startswith("st") or op == "addr" for op in ops): roots.add(a)
     elif x[0] == "~":  # every function whose text matches (imports: ~XMA)
-        hit = [a for a, p in funcs.items() if re.search(x[1:], p)]
+        hit = [a for a, p in funcs.items() if re.search(x[1:], p, re.M)]
         head.append(f"// MATCH {x[1:]}: " + " ".join(f"{a:08X}" for a in hit)); roots.update(hit)
     elif x[0] == "=":  # list the strings of the image that match, with the functions that load their address
         img = Path("image.bin").read_bytes()
