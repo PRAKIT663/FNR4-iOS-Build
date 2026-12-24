@@ -1,2 +1,2 @@
 # levels of callers, levels of callees, addresses (@ = a global: the functions that write it; ~ = text; = = strings)
-2 1 ~__imp__XMA ~__imp__XAudio =music =crowd =pause =stream =aems =duck
+2 1 8232BC40 8232BCF8 8232C7C8 8232C188 8232BB30 8232B4F8 8232ADE8 82505808 82505D18 82505F38 82320EB0 8232DD68 8233CA28 8268B028 8268B888 ~XMsgStartIORequest\( ~XNotifyGetNext ~XamNotify =_event$ =menu =sndplayer
