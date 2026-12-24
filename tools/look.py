@@ -50,6 +50,12 @@ for x in sys.argv[5:]:
     elif x[0] == "~":  # every function whose text matches (imports: ~XMA)
         hit = [a for a, p in funcs.items() if re.search(x[1:], p, re.M)]
         head.append(f"// MATCH {x[1:]}: " + " ".join(f"{a:08X}" for a in hit)); roots.update(hit)
+    elif x[0] == "+":  # the functions that load a string that matches
+        img = Path("image.bin").read_bytes()
+        for m in re.finditer(rb"[\x20-\x7e]{4,}", img):
+            t = m.start() + 0x82000000
+            if by_addr.get(t) and re.search(x[1:].encode(), m[0], re.I):
+                head.append(f"// TEXT {t:08X} {m[0][:100].decode()} | " + " ".join(f"{a:08X}" for a in by_addr[t])); roots.update(by_addr[t])
     elif x[0] == "=":  # list the strings of the image that match, with the functions that load their address
         img = Path("image.bin").read_bytes()
         for m in re.finditer(rb"[\x20-\x7e]{4,}", img):
