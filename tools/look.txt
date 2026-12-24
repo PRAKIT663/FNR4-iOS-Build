@@ -1,2 +1,2 @@
 # levels of callers, levels of callees, addresses (@ = a global: the functions that write it; ~ = text; = = strings; + = functions with a string; $A+N = data; A-B = range)
-1 1 +^CrowdManager +CrowdManagerRender +^NumCrowd +crowd.*(count|density|instances|draw|render|lod|visible|enable) =crowd =^CROWD
+1 0 823E2300-823E6A00 822FEE00-82300D50
