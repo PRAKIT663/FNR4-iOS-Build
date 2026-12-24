@@ -1147,6 +1147,23 @@ edit("ios/src/lifecycle.mm",
      ("#include \"lifecycle.h\"\n", "#include \"lifecycle.h\"\n#include <atomic>\nextern std::atomic<int> r4_thermal_state;  // the SDK's vulkan_presenter.cpp\n"))
 edit("ios/src/touch_controls.mm",
      ('#include "touch_controls.h"\n', '#include "touch_controls.h"\n#include <atomic>\nextern std::atomic<bool> r4_menu_page;  // the SDK\'s vulkan_presenter.cpp\n'))
+# 15. The row for the output size is gone: every size but the screen's own stayed black on the iPhone 15 after two attempts, and there is nothing
+# to win (scaling the finished 720p picture to the screen costs the GPU well under a millisecond). The saved choice is no longer read.
+edit("ios/src/launcher.mm",
+     ("""           {@"output_size", OptionType::kChoice, @"ขนาดภาพที่ส่งออกจอ",
+            @"ต่ำลงภาพเบลอขึ้นแต่เครื่องร้อนช้าลง เฟรมตอนชกอาจไม่ต่าง เพราะติดที่ซีพียู",
+            @"retina",
+            {{@"เต็มจอ (ค่าเริ่มต้น)", @"retina"},
+             {@"900p", @"900p"},
+             {@"720p", @"720p"},
+             {@"540p", @"540p"},
+             {@"480p", @"480p"}}},
+""", ""),
+     ("""    args.push_back(std::string("--ios_display_preset=") + (s[@"output_size"] ?: @"retina").UTF8String);""",
+      """    args.push_back("--ios_display_preset=retina");"""))
+edit("ios/src/ios_main.mm",
+     ("""    if (![fnc::launcher::ReadSettings(docs)[@"output_size"] isEqualToString:@"retina"]) nfsmw::lifecycle::RegisterMetalPresetCallbacks();
+""", ""))
 if unused: sys.exit(f"thai.tsv: not in the app: {sorted(unused)}")
 
 # 8. Own icon.
