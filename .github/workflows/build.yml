@@ -71,7 +71,7 @@ jobs:
           grep -c "R4-IO" ../rexglue-sdk-ios/src/kernel/xboxkrnl/xboxkrnl_io.cpp
       - name: Do the app's screens compile?
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           S="$PWD/rexglue-sdk-ios"; T="$S/thirdparty"; cd source/ios/src; bad=0
           for f in touch_controls.mm launcher.mm lifecycle.mm ios_haptics.mm; do
             xcrun --sdk iphoneos clang++ -fsyntax-only -w -ferror-limit=0 -std=c++23 -fobjc-arc -target arm64-apple-ios16.1 -I. -I"$S/include" -I"$T/fmt/include" -I"$T/spdlog/include" -I"$T/sdl3/include" -I"$T/tomlplusplus/include" -I"$T/utfcpp/source" -DSPDLOG_FMT_EXTERNAL "$f" 2> "$RUNNER_TEMP/$f.txt" || true
