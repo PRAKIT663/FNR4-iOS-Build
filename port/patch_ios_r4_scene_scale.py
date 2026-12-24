@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Round 4: the 3D scene drawn below 720p (cvar r4_scene_sixteenths: 16 = 1280x720, 12 = 960x540, 10 = 800x450, 8 = 640x360, 6 = 480x270).
 With r4_auto_size the size also goes down while the phone is hot and comes back, a step every 10 s, once it is cooler; it changes only between
-pictures. The thermal rule (a share of the way from the chosen size to the smallest) is that of the PES 2018 port by JPCPhone
+pictures. It also goes down while the graphics chip is what the picture waits for (ring walks, round breaks: 45 ms in fnc.log of 0.11.0, a fight
+needs under 17) and back to the chosen size 3 s after it no longer is. The thermal rule (a share of the way from the chosen size to the smallest) is that of the PES 2018 port by JPCPhone
 (github.com/jamesmith97/pes2018-ios, GPL-3.0), runtime/gpu/vulkan/dynamic_scale.h.
 
 Copied into tools/ios by port.py and applied last.
@@ -64,7 +65,8 @@ REXCVAR_DEFINE_BOOL(gpu_sin_msaa, false, "GPU",'''),
      '''REXCVAR_DEFINE_INT32(r4_scene_sixteenths, 16, "GPU",
                      "Round 4: size of the 3D scene in sixteenths of 1280x720 (16, 12, 10, 8 or 6)");
 REXCVAR_DEFINE_BOOL(r4_auto_size, true, "GPU",
-                    "Round 4: a smaller 3D scene while the phone is hot, the chosen size again once it is cooler");
+                    "Round 4: a smaller 3D scene while the phone is hot or the GPU too slow, the chosen size again afterwards");
+std::atomic<uint64_t> r4_gpu_wait_ns{0};  // time the command processor stood waiting for the GPU, added up
 extern "C" uint32_t r4_guest_msaa;  // src/graphics/command_processor.cpp
 #if REX_PLATFORM_IOS
 extern std::atomic<int> r4_thermal_state;  // vulkan_presenter.cpp; 0 nominal to 3 critical, set by the app
@@ -76,19 +78,48 @@ static uint32_t r4_live_size = 0;  // command processor only
 // Between two pictures: the size the next one is drawn at.
 void R4SceneSizeAtSwap() {
   static auto next_step_up = std::chrono::steady_clock::now();
+  static auto idle_since = std::chrono::steady_clock::now(), last_change = idle_since, last_raise = idle_since;
+  static auto hold = std::chrono::milliseconds(3000);
+  static double wait_ms = 0;  // per picture, smoothed over about ten
+  static int drop = 0;
   const int chosen = std::clamp(REXCVAR_GET(r4_scene_sixteenths), 6, 16);
   int target = chosen;
   const int heat = REXCVAR_GET(r4_auto_size) ? std::clamp(r4_thermal_state.load(std::memory_order_relaxed), 0, 3) : 0;
   if (heat >= 2) target = chosen - ((chosen - 6) * (heat == 2 ? 2 : 4) + 3) / 4;
   const int live = r4_live_size ? int(r4_live_size) : chosen;
   const auto now = std::chrono::steady_clock::now();
+  wait_ms += (double(r4_gpu_wait_ns.exchange(0, std::memory_order_relaxed)) * 1e-6 - wait_ms) * 0.12;
+  if (wait_ms > 1.5) idle_since = now;
+  const int drop_before = drop;
+  if (!REXCVAR_GET(r4_auto_size)) {
+    drop = 0;
+  } else if (wait_ms > 7.0 && now - last_change > std::chrono::milliseconds(500)) {
+    const int more = wait_ms > 14.0 ? 10 : drop + 2;
+    if (std::min(more, chosen - 6) > drop) {
+      // Too slow again right after the size came back: wait longer the next time.
+      hold = now - last_raise < std::chrono::seconds(6) ? std::min(hold * 2, std::chrono::milliseconds(24000))
+                                                        : std::chrono::milliseconds(3000);
+      drop = std::min(more, chosen - 6);
+    }
+  } else if (drop && now - idle_since > hold) {
+    drop = 0;
+    last_raise = now;
+  }
+  if (drop != drop_before) {
+    last_change = now;
+    next_step_up = now;
+    REXGPU_INFO("[R4-LOAD] scene {} (chosen {}x{}), {:.1f} ms a picture waiting for the GPU",
+                drop ? "smaller" : "as chosen", chosen * 80, chosen * 45, wait_ms);
+  }
+  const int heat_target = target;
+  target = std::min(target, chosen - drop);
   int next = live;
   if (live > target) {
     next = target;
   } else if (live < target && now >= next_step_up) {
-    next = live + 1;
+    next = drop_before ? target : live + 1;
   }
-  if (next != live) {
+  if (next != live && heat_target != chosen) {
     next_step_up = now + std::chrono::seconds(10);
     REXGPU_INFO("[R4-HEAT] scene {}x{} (chosen {}x{}), thermal state {}", next * 80, next * 45, chosen * 80,
                 chosen * 45, heat);
@@ -227,6 +258,13 @@ namespace rex::graphics::vulkan {
     }
 '''),
 
+    (VK, "how long it waits for the GPU (watcher)",
+     '''      nfsmw_vigia.EsperarHasta(await_submission - nfsmw_vigia_base);
+''', '''      nfsmw_vigia.EsperarHasta(await_submission - nfsmw_vigia_base);
+      r4_gpu_wait_ns.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                            std::chrono::steady_clock::now() - nfsmw_gpu_desde).count()),
+                               std::memory_order_relaxed);
+'''),
     (VK, "declare",
      '''namespace rex::graphics::vulkan {
 
@@ -235,6 +273,7 @@ namespace {
 // glslang default''',
      '''uint32_t R4SceneSixteenths(const rex::graphics::RegisterFile& regs);  // render_target_cache.cpp
 void R4SceneSizeAtSwap();
+extern std::atomic<uint64_t> r4_gpu_wait_ns;
 
 namespace rex::graphics::vulkan {
 

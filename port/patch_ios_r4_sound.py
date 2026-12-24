@@ -6,19 +6,35 @@ mixer is a guest thread like any other, and beside the renderer and the game's o
 1. The thread that starts the XMA decoders all the time is the mixer: real-time priority, like the sound thread's. So is the one that calls it.
 2. After an empty frame the game is asked again 1.5 ms later instead of 4.6: the mix was nearly ready.
 3. An empty frame in the middle of sound is never played; if the queue does run dry, the sound fades out and in instead of being cut (crackle).
-4. The reads of the music file are logged, to see whether the music stops being read or only being heard."""
+4. The reads of the music file are logged, to see whether the music stops being read or only being heard.
+5. One hand on a decoder: the game's mixer (sub_826A7148) reads what it asked for a moment ago, and where it is not there yet it plays silence
+   up to the end of that block of the sound. A kick decodes at once on the mixer's own thread, but the decoder's worker thread, woken by the kick
+   before, could take the context first and be put aside by the renderer (Work() calls of 12 and 17 ms in the log). The worker is no longer
+   woken, and a kick returns only when its contexts are decoded.
+6. The "desatasco" (from a game that spins on one context) took a sound that plays alone for a hang: the mixer asks once per mix, 8 times in the
+   40 ms. It now needs 20,000 questions; its answer means "buffer full" to this game.
+7. The game's clock lost the fraction of a tick at every question (up to 1 of 50,000,000 a second each, asked thousands of times): kept."""
 import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from patch_engine import run  # noqa: E402
 
+CL = "src/core/clock.cpp"
 XD = "src/audio/xma_decoder.cpp"
 AS = "src/audio/audio_system.cpp"
 DR = "src/audio/sdl/sdl_audio_driver.cpp"
 IO = "src/kernel/xboxkrnl/xboxkrnl_io.cpp"
+XK = "src/kernel/xboxkrnl/xboxkrnl_audio_xma.cpp"
 
 BLOCKS = [
+    (CL, "no lost ticks", '''    uint64_t guest_tick_delta =
+        host_tick_delta * guest_tick_ratio_.first / guest_tick_ratio_.second;
+''', '''    static uint64_t r4_rest = 0;  // LOCAL PATCH - Round 4: the part of a tick left over, under tick_mutex_
+    const uint64_t r4_scaled = host_tick_delta * guest_tick_ratio_.first + r4_rest;
+    uint64_t guest_tick_delta = r4_scaled / guest_tick_ratio_.second;
+    r4_rest = r4_scaled % guest_tick_ratio_.second;
+'''),
     (AS, "helpers", "namespace rex::audio {\n", '''#if REX_PLATFORM_IOS
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -77,6 +93,29 @@ namespace rex::audio {
     }
 #endif
 '''),
+    (XD, "the kick decodes, not the worker", '''        if (context.Work()) {
+          context.SignalWorkDone();
+        }
+      }
+    }
+    work_event_->Set();
+''', '''        if (context.Work()) {
+          context.SignalWorkDone();
+        }
+        context.Block(false);  // LOCAL PATCH - Round 4: decoded when the kick returns, whoever did it
+      }
+    }
+'''),
+    (XK, "a sound alone is no hang: count", '''    static std::atomic<int64_t> desde{0};
+''', '''    static std::atomic<int64_t> desde{0};
+    static std::atomic<uint32_t> r4_asked{0};  // LOCAL PATCH - Round 4: a hang asks without pause, a mixer once per mix
+'''),
+    (XK, "a sound alone is no hang: start", '''      vigilado.store(direccion, std::memory_order_relaxed);
+''', '''      vigilado.store(direccion, std::memory_order_relaxed);
+      r4_asked.store(0, std::memory_order_relaxed);
+'''),
+    (XK, "a sound alone is no hang", '''      const bool atascado = llevo > 40 && context''',
+     '''      const bool atascado = r4_asked.fetch_add(1, std::memory_order_relaxed) > 20000 && llevo > 40 && context'''),
     (DR, "declare", "namespace rex::audio::sdl {\n", '''extern std::atomic<bool> r4_ask_again;  // audio_system.cpp
 
 namespace rex::audio::sdl {
