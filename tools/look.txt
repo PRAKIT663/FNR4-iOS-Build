@@ -1,2 +1,2 @@
 # levels of callers, levels of callees, addresses (@ = a global: the functions that write it; ~ = text; = = strings; + = functions with a string; $A+N = data; A-B = range)
-0 0 82676000-82696000 =aems =csis
+1 1 +^CrowdManager +CrowdManagerRender +^NumCrowd +crowd.*(count|density|instances|draw|render|lod|visible|enable) =crowd =^CROWD
